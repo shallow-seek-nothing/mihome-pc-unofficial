@@ -115,7 +115,8 @@ def main():
     rows = check()
     failed = [name for name, ok, _detail in rows if not ok]
     for name, ok, detail in rows:
-        print("  %s %s\uff1a%s" % ("\u2713" if ok else "\u2717", name, detail))
+        # ASCII markers keep this usable from a stock Windows GBK console.
+        print("  [%s] %s: %s" % ("OK" if ok else "FAIL", name, detail))
     print("check_release: %s" % ("ok" if not failed else "FAILED"))
     return 0 if not failed else 1
 

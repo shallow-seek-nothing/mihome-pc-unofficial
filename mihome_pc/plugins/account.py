@@ -1,7 +1,6 @@
 """Account and QR-login plugin."""
 
 from ..kernel import ApiProblem, Plugin, RawResponse
-from ..xiaomi import auth
 
 
 def _web():
@@ -26,17 +25,14 @@ class AccountPlugin(Plugin):
     def status(self, request):
         provider = request.provider
         payload = provider.status()
-        payload["provider"] = type(provider).__name__
-        payload["credentials"] = _web()._credentials_stamp(
-            request.credentials_path) is not None
-        if payload.get("demo") and payload["credentials"]:
-            try:
-                auth.load_credentials(request.credentials_path)
-            except (OSError, ValueError, AttributeError) as exc:
-                payload["credentials_error"] = (
-                    "凭据文件无法读取（%s），请重新扫码登录" % type(exc).__name__)
-                _web().log_line("status: credentials unreadable: %s" % (exc,))
+        payload["provider"] = request.provider_name
+        health = request.credentials_status()
+        payload["credentials"] = health["credentials"]
+        if payload.get("demo") and health.get("credentials_error"):
+            payload["credentials_error"] = health["credentials_error"]
         payload["login"] = request.login_flow.status() if request.login_flow else None
+        payload["version"] = _web()._app_version()
+        payload["credential_protection"] = request.credential_protection()
         return payload
 
     def qr_start(self, request):
@@ -54,4 +50,4 @@ class AccountPlugin(Plugin):
         return RawResponse(request.login_flow.qr_png, "image/png")
 
     def logout(self, request):
-        return request.handler._logout()
+        return request.logout()

@@ -11,12 +11,13 @@
 > 代码依据公开协议资料、功能需求、独立逆向分析与自有账户验证另行编写，不是对反编译代码的翻译式改写；
 > 不含小米官方客户端二进制、完整插件包或反编译源码。设计文档与提交历史用于保留独立开发证据。
 
-> 当前为 **0.8.0 候选版本（RC / Beta）**，不是 1.0 稳定版；设备分页与部分真机兼容性仍需验证。
+> 当前为 **0.8.0 候选版本（RC / Beta）**，不是 1.0 稳定版；设备分页已按协议字段实现
+> （`has_more` → `next_start_did`），超过 200 台的真实账号与部分真机兼容性仍需验证。
 
 Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标准库 Python + 手写网页 UI**，
 不需要装任何第三方 Python 包，也不依赖 Electron。项目聚焦官方客户端未覆盖的 PC 使用场景。
 
-> 当前版本 **0.8.0-rc.2**（已发布候选）。变更明细见 [CHANGELOG.md](CHANGELOG.md)，
+> 当前版本 **0.8.0-rc.3**（待发布候选）。变更明细见 [CHANGELOG.md](CHANGELOG.md)，
 > 插件化内核见 [docs/06-插件化内核.md](docs/06-插件化内核.md)，功能对照见
 > [docs/04-功能对照.md](docs/04-功能对照.md)，逆向笔记在 [docs/reverse/](docs/reverse/)。
 
@@ -36,15 +37,20 @@ Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标�
 | 定时 / 预约 | ✅ | 列表与启停；**新建、改时间、删除**；每天 / 法定工作日 / 节假日 / 每周选周几 |
 | 消息 | ✅ | 按类型的最新消息、未读数、全部标为已读、单条删除、**每台设备的历史消息** |
 | 自动化 | ⚠️ | 列表、启停、改名改动作可用；**新建任意触发不可行**（见下文「已知限制」） |
-| 添加设备 | — | 按需求**不做**（扫码配网留给手机 App） |
-| 账号 | ✅ | 扫码登录后**无需重启**即切到账号数据；「账号与同步」里可**退出登录**（只删本机凭据，不影响手机米家） |
+| 添加设备 | — | **当前不做**（本版本不提供扫码配网/蓝牙配对/绑定；未来可能考虑在本机添加非米家设备，届时另定范围） |
+| 账号 | ✅ | 扫码登录后**无需重启**即切到账号数据；「账号与同步」里可**退出登录**（只删本机凭据，不影响手机米家）；Windows 凭据用当前用户 DPAPI 加密（旧明文自动迁移） |
 | 多家庭 | ✅ | 侧栏「家庭」页：列出家庭并切换，支持新建/重命名/删除自己创建的家庭；设备按当前家庭隔离；消息按家庭分组 |
+| 版本与自动更新 | ✅ | 侧边栏品牌旁常驻版本号；点击进入「扩展与更新」：发现新版本先看更新内容，再确认更新并重启；下载后 SHA-256 校验，失败自动回滚并提示 |
+| 扩展与更新 | ✅ | 侧边栏独立页面：上半区管理客户端更新（检查/说明/确认更新并重启），下半区为插件管理（展示 9 个内置能力插件与可选桌面/工具插件，支持安装/启用/停用/卸载并热生效） |
+| 托盘图标 | ✅ / 可选 | Windows 使用原生右下角图标；Linux 提供可选托盘插件（AppIndicator / StatusNotifierItem，需系统 PyGObject 与 Ayatana AppIndicator，缺失时自动回退无界面模式） |
+| AI Agent CLI | ✅ 可选插件（默认不安装/不启用） | 先在「扩展与更新」点“安装”再“启用”（热生效），随后可用 `mihome-pc agent …` / Windows `mihome-agent.cmd …`：JSON 输出、稳定错误码、`--compact`/`--fields` 精简、设备列表过滤分页（`--limit/--offset/--query/--online-only`）、**MCP stdio 服务**（`agent mcp`，默认只读、`--allow-write` 开放写入）、`api` 端点白名单与响应脱敏、`X-Mihome-Client: agent-cli` 审计标识；不读凭据/token，只走本机回环 API；`select-home` 在共享实例需显式 `--session-home`；**不支持 Windows 7**（支持 Windows 10/11 与 Linux）；可用 `MIHOME_PC_AGENT_CLI=0` 禁用 |
+| 蓝牙 BLE | ✅ 可选插件（默认不安装/不启用） | 先在「扩展与更新」安装并启用，再使用 `mihome-pc bluetooth` / Windows `mihome-bluetooth.cmd`：适配器状态、被动 BLE 广播扫描、已知 BLE 设备、只读 GATT 服务/特征枚举（`status` / `scan` / `known` / `inspect`）；Windows 10/11 用 PowerShell 5.1 + WinRT，Linux 用 BlueZ 的 `bluetoothctl` + `busctl`；**当前不配对、不写入、不提供添加设备**，不支持 Windows 7 |
 
 ## 界面
 
 下面全部是**演示模式**（未登录）的截图，设备与家庭名都是虚构的：
 
-| 设备列表（spec 自动生成控件） | 设备详情（双栏） |
+| 全部设备（spec 自动生成控件） | 设备详情（双栏） |
 |---|---|
 | ![设备列表](docs/images/home.png) | ![设备详情](docs/images/device.png) |
 
@@ -54,11 +60,16 @@ Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标�
 
 ![常用设备：跨家庭聚合、家庭标签与筛选](docs/images/common.png)
 
+![扩展与更新：客户端更新 + 可选插件安装/启用（默认未安装）](docs/images/extensions.png)
+
 深色主题预览：[首页](docs/images/home-dark.png) · [设备详情](docs/images/device-dark.png)。
 
 ## 下载与安装
 
 **最新版从这里下载** —— [Releases · v0.8.0-rc.2](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.2)
+
+> 本源码树当前版本为 **0.8.0-rc.3**（待发布）；下方下载链接与文件表仍是已发布的
+> **0.8.0-rc.2** 产物。rc.3 发布后，链接和文件名同步替换即可。
 
 四件产物与 SHA-256 同步归档在发布页；本机验收副本保留在
 `E:\MiHome-PC\20-产物\版本\0.8.0-rc.2\`。上一公开候选仍可从
@@ -85,6 +96,11 @@ Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标�
 
 ### 从旧版升级
 
+**已装 0.8.0-rc.3 及以后：优先用客户端内更新。** 点击侧边栏版本号，或进入侧边栏
+「扩展与更新」页面（「账号与同步」里也有入口），检查更新后先看本次更新内容，再决定是否确认；确认后自动下载、校验、替换并重启，
+重启完成后页面会提示“更新完毕”。Windows 绿色版/安装版与 Linux 用户目录安装（如 `--prefix ~/.local`）
+可用；Linux 系统目录的 `.deb` 安装仍需系统包管理器升级。源码运行时该入口会显示不支持的说明。
+
 **通过「安装到桌面」安装的用户**：退出旧程序，下载并解压新版，双击新包里的
 `安装到桌面.cmd` 即可覆盖升级，不需要先卸载。安装器只会结束米家自己的进程，先暂存完整新版，
 再替换旧程序；失败时恢复旧版。标准用户数据 `%USERPROFILE%\.mihome-pc` 不会移动或删除，
@@ -102,12 +118,39 @@ cd mihome-pc-unofficial
 python -m mihome_pc serve        # 未登录时是演示数据
 ```
 
-只需要 Python 3.8+，**没有任何第三方依赖**。
+核心与网页界面只需要 Python 3.8+，**没有任何第三方 Python 依赖**；Linux 可选托盘插件会用到
+系统自带的 PyGObject / AppIndicator 包（见下），不装也不影响核心功能。
 
-运行时的行为**按平台分成两套**（`tray.py` 是 Windows 专属实现，Linux 没有托盘）：
+**可选插件规则**：可选插件**可以有第三方依赖**（系统包、Python 包或外部工具），也**可以明确
+不支持 Windows 7**；但必须在插件元数据与文档中声明依赖和平台范围，并在依赖缺失、平台不兼容
+或插件异常时自动禁用/回退，不能阻止核心 CLI、网页、登录与设备控制。核心与 9 个内置 HTTP
+能力插件继续零第三方 Python 依赖并保留 Windows 7 SP1+ 支持。当前 AI Agent CLI 插件明确不支持
+Windows 7（支持 Windows 10/11 与 Linux），Linux 托盘插件仅支持 Linux 桌面。
+
+**可选插件默认不安装、不启用**：新装或升级到本版本后，所有可选插件（Agent CLI、蓝牙 BLE、Linux
+托盘）都是“未安装”状态，需要在「扩展与更新」页面先点“安装”、再点“启用”。启用即热生效：
+CLI/MCP 工具插件在下一次调用时可用，无需重启应用；Linux 托盘子进程会立即启动/停止。
+安装状态保存在数据目录 `optional-plugins.json`，不会随版本升级自动启用。
+
+另一个可选工具插件是 **蓝牙 BLE 工具**（`id=bluetooth`）：Windows 10/11 通过 PowerShell 5.1 +
+WinRT、Linux 通过 BlueZ `bluetoothctl` + `busctl` 做只读发现/GATT 检查；不配对、不写入、不添加设备。详见
+[docs/10-蓝牙BLE可选插件.md](docs/10-蓝牙BLE可选插件.md)。
+
+**当前边界：添加设备暂不做。** 本版本不提供米家扫码配网、蓝牙配对/绑定或设备入网；未来可能
+在本机扩展“添加非米家设备”，届时再单独明确范围与文档，当前不承诺也不预先实现。
+
+运行时的行为**按平台分成两套**：
 
 - **Windows**：右下角出现 PC 控制端图标，左键打开界面，**右键可打开数据目录 / 退出**。
-- **Linux：没有托盘图标**。`mihome-pc app` / `serve` 前台运行就停在那个终端里，`Ctrl+C` 退出；
+- **Linux：可选托盘插件（AppIndicator / StatusNotifierItem）**。`mihome-pc app` 在图形会话里
+  检测到 `python3-gi` + Ayatana AppIndicator（或旧 AppIndicator3）时显示托盘图标，菜单为
+  「打开 PC 控制端 / 打开数据目录 / 退出」；GNOME 需要 AppIndicator 扩展，KDE / XFCE / Cinnamon / MATE
+  等通常自带托盘宿主。库缺失或没有图形会话时自动回退为无界面运行，不影响网页/控制功能；
+  可用环境变量 `MIHOME_PC_TRAY=0` 主动关闭。Debian / Ubuntu 可安装：
+  `sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1`。
+`serve` 模式不启用内置托盘；但在 Linux 桌面且可选托盘插件已安装并启用时，`app` 与 `serve`
+都会通过同一个运行时钩子启动托盘子进程（未安装/未启用则无托盘）。
+没有托盘时 `mihome-pc app` / `serve` 前台运行停在终端里，`Ctrl+C` 退出；
   后台启动或者终端已经关了，用 **`mihome-pc stop`** 停（它按数据目录里的 `app.lock` 找进程，
   顺手清理过期锁）。关掉浏览器窗口不会结束服务——服务和窗口是解耦的，要退就用 `stop`。
 
@@ -115,7 +158,12 @@ python -m mihome_pc serve        # 未登录时是演示数据
 
 * 点右上角「扫码登录」，用米家 App 扫码。**确认后界面会自动切到账号数据，不用重启、
   也不用手动刷新**；过渡页会显示账号与设备加载进度，失败时给出原因并可重试。
-  凭据写在数据目录的 `credentials.json`，下次启动自动登录。
+  凭据写在数据目录的 `credentials.json`，下次启动自动登录。Windows 下该文件用当前用户
+  **DPAPI 加密**（旧版明文文件首次读取时自动迁移），换电脑或换 Windows 用户需要重新扫码；
+  Linux 下依靠数据目录 `0700` / 文件 `0600` 权限保护，**没有系统级加密、保护强度低于 Windows DPAPI**。
+  DPAPI 只保护落盘文件，不隔离同用户下的运行进程；插件拿不到米家 token（只通过核心的
+  `ProviderView` 服务接口操作），插件自有密钥统一走 `PluginSecretStore`（同一套 DPAPI/权限存储）。
+  完整边界与平台差异见 [docs/08-凭据与插件安全边界.md](docs/08-凭据与插件安全边界.md)。
 * 换账号 / 退出：侧栏「账号与同步」→「退出登录」（点两下确认）。它只删**本机**凭据，
   不吊销 `passToken`，手机上的米家 App 不受影响；退出后立刻回到演示模式。
 * 0.7.36 及以前的**新装用户**扫码后仍停在演示模式（issue #1：进程只在启动时读一次凭据），
@@ -128,8 +176,15 @@ python -m mihome_pc serve        # 未登录时是演示数据
   仅页面可见时 10 秒低频兜底（隐藏暂停）；见
   [验收报告 §3.4](docs/07-0.8.0-rc.2-验收报告.md)。
   常用设备已升级为**跨家庭聚合**：所有家庭的本地 ★ 收藏都在这一页，卡片标注所属家庭，可按家庭筛选，
-  页内说明逻辑；「全部设备」仍按当前家庭隔离。设备列表的 200 台上限仍未变，搜索功能已有并覆盖家庭名。
+  页内说明逻辑；「全部设备」仍按当前家庭隔离。设备列表已支持分页（`has_more` →
+  `next_start_did` 写入下一页 `start_did`），不再固定 200 台单页；超 200 台真机账号待验证。
+  搜索功能已有并覆盖家庭名。
 * 0.8.0-rc.1 是 0.8.0 的首个候选版本，汇总多家庭、常用设备快捷卡片与参数精确微调，供发布前验证。
+* 0.8.0-rc.3 加固账号凭据落盘（Windows DPAPI、旧明文自动迁移、续期保留轮换 `pass_token`），
+  并新增客户端内自动更新与显著位置版本号展示；更新前先展示更新内容并由用户确认。
+  新增侧边栏「扩展与更新」页面（Windows / Linux 通用），整合更新管理、内置插件总览与可选插件
+  安装/启用/停用/卸载（默认未安装，热生效）。
+  另新增 Linux 可选托盘插件（可选系统依赖：PyGObject + Ayatana AppIndicator），缺失时自动回退无界面模式。
 * 0.7.48 滑条支持精确微调：详情页和常用设备的滑条旁增加数值输入框与 ± 按钮，时间滑条改成时间输入。
 * 0.7.47 新增「常用设备」页并作为默认首页：星标即加入常用，页面集中显示常用设备的快捷操作卡片。
 * 0.7.46 新增多家庭：独立「家庭」页支持切换/新建/重命名/删除，设备按当前家庭隔离；消息按家庭分组。
@@ -143,6 +198,9 @@ python -m mihome_pc serve        # 未登录时是演示数据
 
 ## 命令行
 
+> 可选插件（`agent`、`bluetooth`、Linux `tray`）默认**未安装、未启用**；请先打开界面
+> 「扩展与更新」→「插件管理」安装并启用。启用后无需重启，下一次 CLI/MCP 调用即生效。
+
 ```powershell
 python -m mihome_pc app          # 桌面模式：浏览器 app 窗口 + Windows 托盘
 python -m mihome_pc serve        # 只起本地网页（未登录时是演示数据）
@@ -153,10 +211,25 @@ python -m mihome_pc view DID     # 打印该设备 spec 生成的控件
 python -m mihome_pc probe DID    # 可用性矩阵探测（默认演练，--commit 才写入）
 python -m mihome_pc selftest     # 离线自检（不需要账号）
 python -m mihome_pc selftest --env   # 附带数据目录/凭据/spec/插件文案的状态
+python -m mihome_pc agent status --compact   # 可选插件：AI Agent 用 JSON CLI（见 docs/09）
+python -m mihome_pc agent schema --compact   # 机器可读命令清单
+python -m mihome_pc agent mcp                # 可选：MCP stdio 服务（默认只读；--allow-write 开放写入）
+python -m mihome_pc bluetooth status --compact        # 可选：蓝牙 BLE 适配器状态（Windows 10/11 或 Linux）
+python -m mihome_pc bluetooth scan --seconds 8 --compact   # 被动扫描 BLE 广播
+python -m mihome_pc bluetooth known --compact               # 已知 BLE 设备（WinRT / BlueZ）
+python -m mihome_pc bluetooth inspect AA:BB:CC:DD:EE:FF --compact  # 只读 GATT 枚举
 ```
 
 装成 deb/tarball 之后，命令就是 `mihome-pc app` / `mihome-pc serve` / `mihome-pc stop`
 （launcher 会把请求转给系统的 `python3`；`MIHOME_PC_PYTHON` 可指定解释器）。
+AI Agent 使用的可选 CLI 插件说明见 [docs/09-AI-Agent-CLI.md](docs/09-AI-Agent-CLI.md)
+（Windows 绿色版/安装版目录里对应 `mihome-agent.cmd`）。
+**玩法由用户/自己的 AI Agent 自行探索**：CLI/MCP 提供基础控制原语，不内置所有固定场景。
+例如可先读设备能力，再用 `2.2` 亮度 / `2.3` 色温 / `2.1` 开关组合出呼吸灯或“任务完成/遇到问题”
+状态灯，并在结束后恢复原状态；`agent schema` 的 `composition` 字段与 MCP
+`initialize.instructions`、扩展页插件说明都会提示这一点。
+蓝牙 BLE 可选插件见 [docs/10-蓝牙BLE可选插件.md](docs/10-蓝牙BLE可选插件.md)
+（Windows 目录里对应 `mihome-bluetooth.cmd`；Linux 需要 BlueZ `bluetoothctl` + `busctl`）。
 
 ## 日志与排障
 
@@ -251,7 +324,8 @@ python tools\make_card_layouts.py     # -> <数据目录>\catalog\card_layouts.j
 
 ## 已知限制（与 `docs/04-功能对照.md` 一致，都写清楚了，不假装支持）
 
-1. **设备列表只请求一页**（`limit=200`）：超过 200 台可能静默缺失；分页游标仍需协议证据与真机验证。
+1. **设备列表分页已实现**（`has_more` / `next_start_did`，单页 `limit=200`，按 did 去重并带游标防死循环）；
+   超过 200 台的真实账号尚未实测（现有真机账号 15 台、`has_more=false`）。
 2. **场景 / 定时的新建依赖账号里已有一条同类场景作模板**（服务端校验 `sc_id` 与动作信封，手拼会被 `-998` 拒）；
    空账号是明确降级提示，**不是无条件新建**。执行与编辑不受影响。
 3. **参数动作**：设备详情页能按 spec 生成 inline 输入并下发；**场景 / 定时编辑器不支持带参数动作**
@@ -260,13 +334,14 @@ python tools\make_card_layouts.py     # -> <数据目录>\catalog\card_layouts.j
 5. **「下次执行时间」**：每天/每周精确；工作日按周一至周五估算，**未计法定节假日与调休**；
    法定节假日**不显示本地确定日期**（由云端判定）。
 6. **自动化任意触发**、**新消息实时推送**、**添加设备**仍然不做，理由见 `docs/阶段总结.md`。
+   当前不做米家扫码配网、蓝牙配对/绑定与设备入网；未来可能考虑本机添加非米家设备（届时另定）。
 
 ### 其它限制
 
 * **新建自动化（设备事件触发）**：服务端会校验触发里的 `sc_id` 是否对应当前设备的
   spec-scene 表；手拼触发和原样复制已有触发都被 `-998 CheckTriggerConditionSrcKey…` 拒绝。
   这张表不在 miot-spec JSON 里，需要另做逆向。定时类自动化不受影响（`sc_id: 12` 是固定的）。
-* **添加设备**：按需求不做。
+* **添加设备**：**当前不做**（米家扫码配网、蓝牙配对/绑定、设备入网）；未来可能考虑本机添加非米家设备。
 * **消息推送**：没有常驻长连接；侧栏未读数每 45 秒轮询一次（页面不可见时跳过），不是实时推送。
 * **Win7**：0.7.36 已在 Win7 SP1 x64／x86 虚拟机完成 **Demo 实测**；当前包需系统安装 UCRT
   并按安装要求重启，IE8 不支持，Firefox 115 ESR 已验证。真实账号与设备、Chrome 109、
@@ -282,7 +357,8 @@ mihome_pc/
   xiaomi/        sign / cloud / auth / spec / arsc    协议层（纯函数，可离线测）
   domain/        model（spec→控件）/ availability / scene / timer /
                  automation / message / plugin_text     纯逻辑，无 IO
-  web/           server（仅 HTTP 门禁/静态/Provider 适配）+ static（手写 JS，无框架）
+ web/           server（仅 HTTP 门禁/静态/JSON/日志 + Provider re-export）+ static（手写 JS，无框架）
+ providers/     Provider 适配层（base/demo/support + Cloud 能力 Mixin + 兼容门面）
   tray*.py       Windows 托盘（PowerShell 优先，ctypes 兜底）
 packaging/       三个平台产物 + 结构校验
 ```

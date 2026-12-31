@@ -12,15 +12,36 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 KNOWN_LIMITS = (
     "自动化：可以看/启停/改名/改动作，但**新建任意触发**还不行（服务端要 spec-scene 的 sc_id）。",
+    "添加设备：当前不做（扫码配网、配对、绑定新设备均不提供；未来可能考虑本机添加非米家设备）。",
     "消息：没有常驻长连接，未读数每 45 秒轮询一次，不是实时推送。",
     "固件升级：只显示当前版本，不提供刷机。",
-    "添加设备：按需求不做（扫码配网留给手机 App）。",
     "Win7：0.7.36 已在 Win7 SP1 x64／x86 虚拟机完成 Demo 实测（裸系统需先装 UCRT）；"
     "真实账号与设备、Chrome 109 未验证，详见 docs/win7-sp1-compatibility.md。",
 )
 
 # 每个版本在说明顶部写「为什么升级」；没有条目的版本就跳过这段。
 HIGHLIGHTS = {
+    "0.8.0-rc.3": (
+        "账号凭据改为 Windows 当前用户 DPAPI 加密存储，旧版明文首次读取自动迁移；"
+        "续期保留轮换的 pass_token；Linux 目录 0700 / 文件 0600。",
+        "新增客户端内自动更新：从版本号或「账号与同步」进入，先看更新内容再确认；"
+        "下载后 SHA-256 校验，自动替换、重启并提示更新完毕，失败自动回滚。",
+        "侧边栏品牌旁常驻版本号，发现新版本时高亮提示。",
+        "Linux 新增可选托盘插件（AppIndicator/StatusNotifierItem）：系统有 PyGObject + "
+        "Ayatana AppIndicator 时显示托盘菜单，缺失或无图形会话时自动回退无界面模式。",
+        "新增可选 AI Agent CLI 插件（mihome-pc agent / Windows mihome-agent.cmd）："
+        "JSON 输出、稳定错误码、--compact/--fields 精简、设备过滤分页、MCP stdio（默认只读，"
+        "--allow-write 开放写入）、本机回环 API；api 白名单与响应脱敏，"
+        "select-home 在共享实例需 --session-home，不接触米家 token；"
+        "该可选插件不支持 Windows 7（支持 Windows 10/11 与 Linux）。",
+        "新增可选蓝牙 BLE 只读工具插件（Windows 10/11 用 WinRT，Linux 用 BlueZ "
+        "bluetoothctl + busctl；Windows 入口 mihome-bluetooth.cmd）：适配器状态、"
+        "被动广播扫描、已知设备与 GATT 服务检查；当前不配对、不写入、不提供添加设备。",
+        "可选插件（Agent CLI / 蓝牙 / Linux 托盘）默认不安装、不启用；在「扩展与更新」先安装"
+        "再启用，启用即热生效（CLI/MCP 下次调用可用，Linux 托盘子进程立即启动/停止，无需重启）。",
+        "新增「扩展与更新」独立页面：客户端更新先看说明再确认，下载后 SHA-256 校验；"
+        "插件管理支持内置能力插件总览与可选插件的安装/启用/停用/卸载（启用后热生效）。",
+    ),
     "0.8.0-rc.1": (
         "0.8.0 首个候选版本：汇总多家庭、常用设备页（默认首页）、官方快捷操作卡片和参数精确微调。",
         "候选版本用于发布前验证；正式 0.8.0 将在确认多家庭切换、常用卡片、滑条微调后给出。",

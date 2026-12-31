@@ -5,6 +5,248 @@
 
 ---
 
+## 0.8.0-rc.3 — 2027-01-01
+
+### 1. 账号凭据落盘加密（保留“手机扫一次、长期免登录”）
+
+* Windows 下 `credentials.json` 改为 v2 信封 + **当前用户 DPAPI** 加密（`ctypes` 调 `CryptProtectData`，
+  仍是纯标准库、零第三方依赖，Win7 SP1 可用）；`pass_token`、`service_token`、`ssecurity`
+  不再以明文出现在文件里，复制到另一台机器 / 另一个 Windows 账户无法解密。
+* 旧版明文凭据在**首次读取时自动迁移**为加密格式，不要求用户重新扫码；迁移写入失败也不影响登录。
+* Linux/macOS 无可用的系统级通用密钥环时保持明文 JSON，但数据目录收紧为 `0700`、凭据文件 `0600`。
+* 续期（`refresh_service_token`）时如果账号网关通过 Cookie 轮换了 `pass_token`，现在会把轮换后的值一并保存，
+  不再只在临时 CookieJar 里丢掉，避免“长期使用”被悄悄缩短。
+* 退出登录语义不变：只删除本机凭据，不吊销服务端 `passToken`。
+
+### 2. 客户端内自动更新（先看更新内容、再确认）
+
+* 新增 `update` 内置插件与 `/api/update/status|check|install|ack`：
+  检查 GitHub Releases、按平台选择安装包（Windows win64/win32 zip、Linux tar.gz）、
+  版本比较支持 `rc` 预发布号，稳定版用户默认忽略预发布版本。
+* 发现新版本后在「版本与更新」窗口展示**本次重点**与完整发布说明、发布链接，用户点击
+  **确认更新并重启**后才下载；取消不会做任何改动。
+* 下载后强制校验 SHA-256（来源依次为 GitHub 资产 `digest`、发布说明中的哈希、`SHA256SUMS` 资产），
+  校验不通过或缺少校验值直接拒绝安装；解压拒绝路径穿越、符号链接、版本不符与超大内容。
+* 安装由独立辅助脚本完成（Windows 用 PowerShell、Linux 用 `/bin/sh`）：等待本进程退出 →
+  备份旧目录 → 替换为新版本（便携版保留 `data`/`logs` 与 `portable.flag` 语义，安装版保持无便携标记）→
+  同端口、无界面启动并校验存活；启动失败自动回滚旧版并记录错误。
+* 旧页面在服务重启期间自动重连；新版本启动后显示可关闭的“更新完毕”提示条并刷新数据/版本号。
+* 源码运行模式、没有写入权限的 Linux 系统包管理器安装会明确显示“不支持自动更新”及原因。
+
+### 3. 版本号可见性
+
+* 侧边栏品牌名旁常驻版本号胶囊（如 `v0.8.0-rc.3`），发现新版本时高亮并带圆点；
+  点击即可打开「版本与更新」窗口；「账号与同步」面板也提供入口。
+
+### 4. 测试与兼容性
+
+* 新增 `tests/test_credstore.py`（信封、DPAPI 实测、旧明文自动迁移、轮换 `pass_token`）与
+  `tests/test_update.py`（版本比较、发布选择、校验值解析、安全解压、安装状态机与 HTTP 接口）。
+* 插件清单由 8 个增加到 9 个（新增 `update` 插件）；前端保持原生 JS，无新依赖、无构建步骤。
+* 已知限制：没有代码签名；Windows 下替换正在运行的目录依赖辅助脚本在进程退出后完成，
+  更新期间旧页面会短暂断开（随后自动重连）；Linux `.deb` 若安装到系统目录需用系统包管理器升级。
+
+### 5. Linux 可选托盘插件（可选系统依赖）
+
+* 新增 `mihome_pc/plugins/tray_linux.py` 的 `LinuxTrayPlugin`，通过
+  `plugins.optional_desktop_plugins()` 交给 `app.run`；不注册任何 HTTP 路由、不进入
+  `builtin_plugins()` 的插件清单，`serve` 模式保持无界面运行。
+* 方式：系统 PyGObject（Gtk 3）+ AyatanaAppIndicator3 / AppIndicator3（StatusNotifierItem），
+  菜单为「打开 PC 控制端 / 打开数据目录 / 退出」；主线程运行 GLib.MainLoop。
+* 缺少 PyGObject/AppIndicator、没有 `DISPLAY`/`WAYLAND_DISPLAY` 或设置 `MIHOME_PC_TRAY=0`
+  时自动回退到原有 headless 模式，不影响核心零第三方依赖；托盘插件依赖系统包，核心无需安装。
+* 新增 `tests/test_tray_plugin.py`（假 GI 模块覆盖图标主题复制、菜单回调、禁用与不可用回退）。
+* deb 控制字段增加 `Suggests: python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1`（仅建议，不强制）。
+
+### 6. 「扩展与更新」独立页面（Windows / Linux 通用）
+
+* 侧边栏新增「扩展与更新」导航页，替代原来的「版本与更新」弹窗；版本号胶囊、账号面板入口与
+  `?view=extensions`（兼容旧 `?view=update`）都跳到这一页。
+* 页面分两块：**客户端更新**（当前版本、检查更新、更新重点与完整说明、确认更新并重启、进度与重启提示）
+  和**插件管理**（最终支持内置插件总览与可选桌面/工具插件的安装、启用、停用、卸载与热生效）。
+* `/api/plugins` 增加 `optional_desktop_plugins` 字段（id/name/version/description/enabled/available/reason），
+  页面同时列出 9 个内置能力插件（最终为 56 条接口）与可选桌面插件（如 Linux 托盘）状态；Windows 上同样显示该页，
+  托盘项会标注“仅 Linux 桌面支持可选托盘插件”。
+* 更新完成后页面保持/返回「扩展与更新」，横幅提示「更新完毕」并刷新版本号；插件总览每次进入页面重新读取。
+
+### 7. Provider 适配层拆分（为彻底插件化做准备）
+
+* 把约 2,400 行的 `Provider` / `DemoProvider` / `CloudProvider` 从 `web/server.py` 移到
+  `mihome_pc/providers/`：`base.py`、`demo.py`、`support.py`，以及按能力拆分的
+  `cloud_base.py` / `cloud_homes.py` / `cloud_devices.py` / `cloud_scenes.py` /
+  `cloud_messages.py`；`cloud.py` 保留 `CloudProvider` 兼容门面（按原 MRO 组合 Mixin）。
+* `web/server.py` 从约 3,400 行降到约 780 行，只保留 HTTP 门禁/静态/JSON/日志/登录流程与
+  Provider re-export；原类名、方法签名、私有辅助（`_parse_actions`、`_newest_seen`、
+  `_session`、`_data_dir`、`plugin_coverage` 等）全部保留别名，旧测试与插件无需改动。
+* `_data_dir()` 仍动态解析 `web.server._data_dir`，保持测试 monkeypatch 与 CLI 数据目录一致；
+  凭据加密（DPAPI/文件权限）、登录流程、HTTP 来源校验、更新与托盘逻辑未改。
+* 全量 710 项测试通过（4 项跳过），并逐方法核对拆分前后 AST 等价；新增 `tests/test_providers.py`
+  锁定门面/ Mixin 关系与兼容导出。下一步可在不改 `server.py` 的前提下为第三方插件收窄能力接口。
+
+### 8. 插件凭据边界与 Linux 存储强度说明
+
+* `Request.provider` 改为只读 `ProviderView`：只转发 Provider 基类公开服务方法，屏蔽 `credentials`、
+  `client`、`session`、`pass_token`、`service_token`、`ssecurity` 与内部缓存字段；`Request` 不再暴露
+  原始 HTTP `handler`、`credentials_path` 与登录流程里的凭据对象（`login_flow` 只提供
+  `start()/status()/qr_png` 安全视图）；登出/插件清单/更新管理改为显式宿主方法。
+* 新增 `mihome_pc/plugin_secrets.py`：`request.secrets` 按插件 id 命名空间隔离，和账号凭据共用
+  `credstore` 的 DPAPI 信封/原子写/权限逻辑；Windows DPAPI 密文，Linux 目录 0700 / 文件 0600
+  明文并明确标注强度较弱；拒绝路径穿越与非法名称。
+* `credstore` 增加 `protection_info()` 与通用 `save_sealed_json/load_sealed_json`；`/api/status`
+  返回 `credential_protection: {mode, encrypted, label}`，账号面板显示当前「凭据保护」说明。
+* 明确文档化两个边界：DPAPI 只保护落盘、不隔离同用户运行进程；Linux 无 DPAPI，仅文件权限，
+  强度低于 Windows，keyring 最多作为未来可选后端而非默认。详见
+  `docs/08-凭据与插件安全边界.md`（含“未来直连米家 API 只能走核心代理/短期受限 scope，不发放长期 token”的规则）。
+* 新增 `tests/test_plugin_security.py`（ProviderView 屏蔽凭据、Request 边界面、登录流程视图、
+  PluginSecretStore DPAPI/权限回退/命名空间/非法输入、`/api/status` 保护等级）。
+
+### 9. 设备列表分页（超过 200 台不再截断）
+
+* `/v2/home/device_list_page` 请求体改用 11.10.703 观测到的主路径字段：
+  `getVirtualModel`、`getHuamiDevices=1`、`get_split_device`、`support_smart_home`、
+  `get_cariot_device`、`get_third_device`、`get_phone_device`、`get_miwear_device`，
+  以及 `limit` 与可选 `start_did`（空的可选字段不再下发）。
+* `CloudProvider._load_devices()` 按 `has_more` + `next_start_did` 循环取页，下一页把
+  `next_start_did` 写入 `start_did`；无 `has_more` 的旧响应/测试桩按单页处理，不破坏兼容。
+* 稳定性护栏：跨页按 did 去重；游标缺失/重复/空页立即停止；最多 100 页（防坏响应死循环）；
+  多页加载写日志记录设备数与页数；状态刷新本来已按 `STATE_BATCH_ITEMS=250` 分批，不需改。
+  页数上限、分页不受支持、游标无效/重复、空页仍标 `has_more` 时不再静默返回部分数据：
+  Provider 记录 `devices_warning`，`/api/devices` 带该字段，`agent devices --compact` 输出
+  `warning`；旧单页响应不出现警告。
+* 新增 `tests/test_device_pagination.py`：260 台跨 3 页、`provider.devices()` 返回 >200、
+  旧单页响应、重复 did、重复游标、缺失游标、空页、页数上限、字符串 `has_more`、
+  请求体字段与 `start_did` 传递、分页警告与游标指向已删除设备的场景。
+* 已知限制：现有真机账号只有 15 台（`has_more=false`），**超过 200 台的真实账号尚未实测**；
+  协议依据为 `E:\MiHome-Reverse\docs\current\05-设备与场景协议-11.10.703.md` §2.8
+  与 `device-protocol-facts.json` F13（`list`/`has_more`/`next_start_did`）。
+
+### 10. 可选 AI Agent CLI 插件
+
+* 新增 `mihome_pc/plugins/agent_cli.py`（`id=agent_cli`），通过 `plugins.optional_cli_plugins()`
+  自动注册到 `cli.build_parser()`；不在 `builtin_plugins()` / HTTP manifest 里，
+  可用 `MIHOME_PC_AGENT_CLI=0` 禁用，异常不影响核心 CLI。
+* 提供 `mihome-pc agent <command>`（源码 `python -m mihome_pc agent …`，Windows 包内
+  `mihome-agent.cmd`）：`status/meta/plugins/devices/states/device/set/action/scenes/run-scene/
+  scene-status/homes/select-home/messages/api/schema`；默认 JSON 输出，失败输出结构化 JSON 到 stderr，
+  退出码 0/1/2；`--compact` 单行；`--url` 只接受回环地址。
+* 只走本机 HTTP API：优先复用运行中实例（`app.lock`），否则启动临时回环内嵌服务并在命令结束后关闭；
+  不读取凭据、不暴露 `pass_token`/`service_token`/`ssecurity`。
+* `/api/plugins` 增加 `optional_tool_plugins` 字段；「扩展与更新」页增加「可选工具插件」展示（含命令用法）。
+* 新增 `tests/test_agent_cli.py` 与 `docs/09-AI-Agent-CLI.md`；Windows 打包脚本加入 `mihome-agent.cmd`。
+
+### 11. Agent CLI 评审加固（安全边界与 Agent 友好性）
+
+* **回环判定**：新增 `mihome_pc/netutil.py::is_loopback_host()`，用 `ipaddress` 判定 loopback
+  （接受 `localhost`、loopback IPv4/IPv6、IPv4-mapped IPv6 `::ffff:127.0.0.1` 与带括号形式，
+  拒绝 `127.0.0.1.evil.com`、`::1%lo`、非 loopback IPv6 等）；`--url` 与服务端 Host 门禁共用该 helper。
+* **共享家庭保护**：复用运行实例（`app.lock` 或显式 `--url`）时，`select-home` 与
+  `api POST /api/home/select` 默认拒绝（退出 2、`shared_state_blocked`），必须显式
+  `--session-home`；一次性内嵌服务允许执行。
+* **`api` 入口收敛**：改为 GET 20 条 / POST 24 条正白名单；登出、扫码/二维码、更新检查/安装/确认、
+  删除（家庭/房间/定时/消息）、设备解绑与插件生命周期接口默认拒绝；`api` 的 `side_effects`
+  保守标为 `write`。`side_effects` 值域明确为 `read` / `write` / `destructive`（本轮开放命令无
+  `destructive`）。所有命令响应递归过滤 token/ssecurity/password/cookie/authorization/credentials
+  等敏感字段（替换为 `[redacted]`）。
+* **审计来源**：Agent CLI 固定发送 `X-Mihome-Client: agent-cli`；服务端访问日志追加
+  `client=<值>`，值经 `[A-Za-z0-9._-]{1,32}` 清洗，默认 `client=web`；`api` 不能自定义 header
+  覆盖该标识。该标识是审计线索而非认证。
+* **稳定错误码**：`agent schema` 增加 `error_codes`（`usage_error`/`invalid_url`/`invalid_argument`/
+  `invalid_json`/`endpoint_not_allowed`/`shared_state_blocked`/`api_error`/`auth_error`/`not_found`/
+  `timeout`/`network_error`/`service_start_failed`/`internal_error`）与 `exit_codes`
+  `{0 success, 1 runtime_error, 2 usage_error}`；`agent` 子树的 argparse 参数错误与缺失子命令也输出
+  结构化 JSON（退出 2）。错误码承诺只追加、不随意改名或移除。
+* **`--compact` 精简**：`devices` 默认只输出 `did/name/online`（含 `count` 与按需 `warning`），
+  `scenes` 默认投影 `id/name/enabled`；新增 `--fields a,b` 覆盖默认投影（不带 `--compact` 也生效）。
+* **临时服务工程细节**：内嵌服务绑 `127.0.0.1` + 端口 0（并发不冲突）；启动后轮询 `/api/status`
+  就绪探测；创建/绑定/就绪失败报 `service_start_failed`（退出 1）；`finally` 中
+  `shutdown()`/`server_close()`/`join(timeout=5)` 释放端口；不写 `app.lock`，凭据仅在本次命令的
+  临时服务内存中存在，随服务/进程释放，不跨命令缓存。
+* **测试**：`tests/test_agent_cli.py` 覆盖可选插件异常隔离、`MIHOME_PC_AGENT_CLI=0`、退出码/错误码、
+  loopback 与服务端 Host 门禁、`--compact`/`--fields`、`schema` 结构、`api` 白名单与拒绝、
+  响应脱敏、`select-home` 共享保护、审计日志、内嵌服务启动失败与不写 `app.lock`、argparse JSON 错误。
+  Desktop 全量测试通过（见本轮交付说明）。
+
+### 12. 可选插件规则与 Agent CLI 平台声明
+
+* 明确新规则：**可选插件可以有第三方依赖**（系统包、Python 包或外部工具），也**可以明确不支持
+  Windows 7**；但必须在元数据与文档中声明 `dependencies`、`platforms`、`unsupported_platforms`、
+  `platform_note`，依赖缺失或平台不兼容时自动禁用/回退，不能影响核心 CLI、网页与登录。
+* 核心与 9 个内置 HTTP 能力插件继续零第三方 Python 依赖、保留 Windows 7 SP1+ 支持不变。
+* 可选插件 `agent_cli` 明确声明支持 `Windows 10/11` 与 `Linux`、**不支持 Windows 7**；
+  当前 `dependencies` 为空（仍只用标准库），但后续引入依赖已获规则允许。该信息出现在
+  `agent schema`、`/api/plugins`、扩展与更新页面及 `docs/09`。
+* 可选桌面插件 `tray` 补充声明：平台为 Linux 桌面（X11/Wayland），依赖 PyGObject (Gtk 3) 与
+  AyatanaAppIndicator3/AppIndicator3。
+* 测试：`tests/test_agent_cli.py`、`tests/test_plugins.py` 增加平台、不支持 Win7 与依赖字段断言。
+
+### 13. Agent CLI 升级：MCP stdio 与设备列表过滤分页
+
+* 新增 **MCP（Model Context Protocol）stdio 服务**：`mihome-pc agent mcp`（Windows
+  `mihome-agent.cmd mcp`）。换行分隔 JSON-RPC 2.0、UTF-8；stdout 只写协议消息；支持
+  `initialize` / `tools/list` / `tools/call` / `ping` 与协议版本 `2025-06-18` / `2025-03-26` /
+  `2024-11-05`；一个会话复用一个本地 API 客户端（运行实例或单个临时内嵌服务）。
+* MCP **默认只暴露只读工具**（状态、设备、场景、家庭、消息、更新状态等）；启动时加
+  `--allow-write` 才开放写入工具（写属性、动作、执行/启停场景、切换家庭、消息已读）。
+  工具带 `readOnlyHint` / `destructiveHint` / `idempotentHint` 注释；不暴露通用 `api` 工具。
+  共享实例切换家庭仍需 `confirm_shared_state: true`（对应 CLI `--session-home`）；
+  沿用端点白名单、响应脱敏、`X-Mihome-Client: agent-cli` 审计与稳定错误码。
+* MCP 传输层仍用标准库实现（Windows 内嵌 Python 3.8 可运行），当前 `dependencies` 仍为空；
+  插件平台/依赖规则不变。
+* `agent devices` 新增 `--limit N`、`--offset N`、`--query TEXT`、`--online-only`：
+  先过滤再分页，返回 `count/total/offset/limit/has_more/devices`；非法 limit/offset 退出 2；
+  MCP 的 `mihome_devices` 工具同步支持并默认投影 `did/name/online`。
+* `agent schema` 增加 `mcp` 段（协议版本、默认只读、写入开关、工具与读写属性）；
+  `devices` 条目增加 `list_options`。
+* 新增 `tests/test_agent_mcp.py`（MCP 握手/工具清单/只读门控/共享家庭确认/协议错误/stdio 纯净性）
+  与设备过滤分页测试；桌面全量测试见交付说明。
+
+* 明确告知用户/Agent：CLI/MCP 提供的是基础原语，**具体玩法由用户自己的 AI Agent 自行探索组合**
+  （如用亮度/色温/开关合成呼吸灯或任务状态灯）；写入前读设备能力、记录并恢复原状态。
+  该说明写入 `README`、`docs/09 §4.4`、`agent schema.composition`、MCP
+  `initialize.instructions` 与扩展页插件描述。
+
+### 14. 可选蓝牙 BLE 只读插件与“当前不做添加设备”说明
+
+* 新增可选工具插件 `bluetooth`（`mihome_pc/plugins/bluetooth_cli.py`）：仅 **Windows 10/11**，
+  通过系统自带 PowerShell 5.1 + WinRT BLE API 实现 `bluetooth status / scan / known / inspect`。
+  `scan` 被动监听 BLE 广播（默认 8 秒，支持 `--raw` 原始 AD 段、`--compact` 单行 JSON），
+  `known` 列出 Windows 已知 BLE 设备，`inspect` 只读枚举指定地址的 GATT 服务/特征；
+  **不读取/不写入特征值、不配对、不配网、不添加设备、不访问米家凭据**。
+* 插件元数据声明：平台 Windows 10/11；不支持 Windows 7/8/8.1、Linux、macOS；依赖
+  `Windows PowerShell 5.1 + WinRT BLE APIs`；支持 `MIHOME_PC_BLUETOOTH=0` 禁用。
+  `optional_cli_plugins()` 改为逐个隔离加载，任一可选插件异常不会拖垮其他 CLI 插件。
+* Windows 绿色包/安装版新增 `mihome-bluetooth.cmd`；扩展与更新页显示该可选工具插件的
+  平台/依赖与可用状态。Linux 上插件仍可见但标记不可用，不注册 `bluetooth` 命令。
+* **当前边界（非永久承诺）**：本版本不做添加新设备（含米家扫码配网、蓝牙配对/绑定、设备入网）；
+  未来可能扩展“在本机添加非米家设备”，届时再明确范围。蓝牙插件当前只做只读发现/检查。米家 BLE 设备的直接控制
+  仍需具体型号的 GATT/加密帧证据，首版不提供泛化写入。
+* 文档：新增 `docs/10-蓝牙BLE可选插件.md`；README、docs/04、docs/06、docs/09、发布说明同步。
+* 测试：新增 `tests/test_bluetooth_cli.py`（可用性/禁用/JSON 错误/扫描排序与 Service Data 解码/
+  `--raw`/`known` 地址解析/参数校验/后端错误映射）与插件清单断言。
+
+### 15. 可选插件安装/启用/热启动、Linux 蓝牙与 L490 回执修复
+
+* **可选插件默认不再自动生效**：新装或升级到本版本后，`agent_cli`、`bluetooth`、Linux `tray`
+  都是“未安装、未启用”；用户需在「扩展与更新」→「插件管理」先点“安装”，再点“启用”。
+  状态存于数据目录 `optional-plugins.json`，缺失/损坏按空状态；升级不会自动启用。
+* 新增 `mihome_pc/plugin_manager.py`（安装/启用/停用/卸载、持久化、运行时钩子）与
+  `POST /api/plugins/manage`（仅本机 UI；**不加入 Agent CLI 的 `api` 白名单**）；
+  内置能力插件仍为 9 个，接口数 55 → 56。扩展与更新页面显示“未安装/已安装·未启用/已启用”
+  并提供安装/启用/停用/卸载按钮。
+* **热启动**：CLI/工具插件启用后下一次 `agent`/`bluetooth`/`agent mcp` 调用立即生效，无需重启；
+  Linux 托盘子进程由 `app.run` 的运行时钩子在启用/停用时立即启动/停止（启用失败回滚并报错）。
+  顺带修复 L490 回执的 **B1/P0 阻断**：PyGObject 真实 typelib 的 `IndicatorCategory` /
+  `IndicatorStatus` 在模块级，不能取 `Indicator.*`；`_load_gi` 改为显式返回模块级枚举，
+  单测 fake 同步改为模块级并新增“有真实 typelib 就加载”的 Linux 冒烟。
+* **Linux 蓝牙后端**：新增 `mihome_pc/plugins/ble_linux.py`；`bluetooth` 插件声明支持
+  Windows 10/11 与 Linux，Linux 依赖 BlueZ `bluetoothctl` + `busctl`；`status/scan/known`
+  读取 BlueZ 对象树，`inspect` 只读已解析的 GATT 服务/特征、不自动连接/配对（否则返回
+  `gatt_unavailable`）。Windows WinRT 后端保持不变。
+* L490 回执其他修复：`install.sh` 对不存在的 `--prefix` 先判断最近已存在父目录可写再创建
+  （修复 N1）；POSIX 数据目录 `_ensure_dir` 直接收紧为 `0700`（修复 N2，demo 模式也生效）。
+* 测试：新增 `tests/test_plugin_manager.py`、`tests/test_ble_linux.py`；更新插件 API、托盘、
+  Agent CLI/MCP/Bluetooth、app 运行时测试；全量见交付说明。
+
 ## 0.8.0-rc.2 — 2026-12-17
 
 地基级重构：**不删除任何原已实现能力；验收前仅留本地，验收通过后按用户批准推送 main 与 tag `v0.8.0-rc.2`**。  

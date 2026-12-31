@@ -153,6 +153,18 @@ cd /d "%~dp0"
 if errorlevel 1 pause
 '''
 
+AGENT_CMD = '''@echo off
+chcp 65001 >nul
+cd /d "%~dp0"
+".\\python38\\python.exe" -m mihome_pc agent %*
+'''
+
+BLUETOOTH_CMD = '''@echo off
+chcp 65001 >nul
+cd /d "%~dp0"
+".\\python38\\python.exe" -m mihome_pc bluetooth %*
+'''
+
 README_TXT = '''Mi Home PC client %s
 =====================================
 
@@ -179,7 +191,7 @@ Mi Home app; credentials are stored in %%USERPROFILE%%\\.mihome-pc\\credentials.
 
 Data locations
 --------------
-%%USERPROFILE%%\\.mihome-pc\\credentials.json   account tokens (chmod 600)
+%%USERPROFILE%%\\.mihome-pc\\credentials.json   account tokens (DPAPI-encrypted on Windows)
 %%USERPROFILE%%\\.mihome-pc\\specs\\             cached device specs
 %%USERPROFILE%%\\.mihome-pc\\availability\\      availability rules from probing
 logs\\mihome-pc.log                            runtime log
@@ -211,6 +223,7 @@ USAGE_TXT = r"""PC 控制端 %s —— 使用须知（绿色版）
 界面开始是演示模式。点右上角「扫码登录」，用米家 App 扫码；
 扫码确认后界面会自动切到账号数据，**不用重启程序、也不用手动刷新**；
 凭据保存在数据目录里，下次启动自动登录。
+Windows 下凭据用当前用户 DPAPI 加密；旧版明文凭据首次读取会自动迁移。
 
 换账号 / 退出登录
 -----------------
@@ -220,7 +233,8 @@ USAGE_TXT = r"""PC 控制端 %s —— 使用须知（绿色版）
 
 数据放在哪
 ----------
-%%USERPROFILE%%\\.mihome-pc\\credentials.json   账号令牌（建议自己备份）
+%%USERPROFILE%%\\.mihome-pc\\credentials.json   账号令牌（Windows 下 DPAPI 加密；
+    换电脑/换 Windows 用户需重新扫码）
 %%USERPROFILE%%\\.mihome-pc\\specs\\            设备规格缓存
 %%USERPROFILE%%\\.mihome-pc\\plugins\\          插件包与官方文案
 logs\\mihome-pc.log                                运行日志
@@ -237,6 +251,8 @@ logs\\mihome-pc.log                                运行日志
 
 从旧版升级
 ----------
+* 推荐：程序内自动更新——点侧边栏版本号，或进入侧边栏「扩展与更新」页面，
+  先看更新内容再确认；确认后自动下载校验、替换并重启，完成后界面提示「更新完毕」。
 * 安装版：退出旧程序，双击新包的「安装到桌面.cmd」即可覆盖升级，不用先卸载；
   用户数据和登录凭据会保留。
 * 绿色版：退出旧程序，把新版解压到新目录，将旧目录的整个 data 文件夹复制过来；
@@ -459,6 +475,8 @@ def main(argv):
     write_bytes("_boot.pyw", BOOT_PYW.encode("utf-8"))
     write_bytes("mihome.vbs", LAUNCH_VBS.encode("ascii"))
     write_bytes("start-console.cmd", START_CMD.encode("utf-8"))
+    write_bytes("mihome-agent.cmd", AGENT_CMD.encode("ascii"))
+    write_bytes("mihome-bluetooth.cmd", BLUETOOTH_CMD.encode("ascii"))
     write_bytes("README.txt", README_TXT.encode("utf-8"))
     # 中文使用须知给最终用户；README.txt 是英文的，给愿意读细节的人
     write_bytes("\u4f7f\u7528\u987b\u77e5.txt",

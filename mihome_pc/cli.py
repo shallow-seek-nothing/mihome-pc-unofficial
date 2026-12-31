@@ -14,6 +14,7 @@ exercised against the real account before any UI is built.
     python -m mihome_pc selftest       # offline checks, no account needed
 """
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -26,6 +27,24 @@ from .xiaomi import auth, cloud, spec as spec_mod
 DEFAULT_TIMEOUT = 20
 
 
+class _CliArgumentParser(argparse.ArgumentParser):
+    """Keep argparse's human errors, but emit JSON under ``agent``.
+
+    ``build_parser`` creates every subparser from this class, so parse-time
+    usage errors (missing arguments, unknown flags) inside the optional agent
+    tree follow the same machine-readable contract as its runtime errors.
+    """
+
+    def error(self, message):
+        prog = (self.prog or "").split()
+        if any(name in prog[1:] for name in ("agent", "bluetooth")):
+            sys.stderr.write(json.dumps({
+                "ok": False, "code": "usage_error", "error": message,
+            }, ensure_ascii=False) + "\n")
+            self.exit(2)
+        return argparse.ArgumentParser.error(self, message)
+
+
 # --------------------------------------------------------------------------
 # paths
 # --------------------------------------------------------------------------
@@ -34,6 +53,12 @@ def _ensure_dir(path):
     try:
         if not os.path.isdir(path):
             os.makedirs(path)
+        if os.name != "nt":
+            # Keep the whole data directory private on POSIX even in demo
+            # mode (the docs promise 0700; credentials-only tightening left
+            # logs/caches world-readable until the first login).
+            with contextlib.suppress(OSError):
+                os.chmod(path, 0o700)
         return True
     except OSError:
         return False
@@ -602,7 +627,8 @@ def cmd_selftest(args):
 # --------------------------------------------------------------------------
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="mihome_pc", description="米家 PC 客户端（协议层 CLI）")
+    parser = _CliArgumentParser(prog="mihome_pc",
+                                description="米家 PC 客户端（协议层 CLI）")
     parser.add_argument("--log-level", default=None,
                         choices=("debug", "info", "warning", "error"),
                         help="日志级别（也可用环境变量 MIHOME_PC_LOG_LEVEL；默认 info）")
@@ -676,6 +702,19 @@ def build_parser():
     report.set_defaults(func=cmd_report)
     plugins_cmd = sub.add_parser("plugins", help="列出内置能力插件及其 HTTP 路由")
     plugins_cmd.set_defaults(func=cmd_plugins)
+
+    # Optional CLI plugins (e.g. the AI-agent JSON CLI).  They are outside the
+    # HTTP plugin manifest and must never break the core CLI if unavailable.
+    try:
+        from .plugins import optional_cli_plugins
+        for plugin in optional_cli_plugins():
+            if not plugin.enabled():
+                continue
+            available, _reason = plugin.available()
+            if available:
+                plugin.register(sub)
+    except Exception:                           # noqa: BLE001 - optional feature
+        pass
     return parser
 
 

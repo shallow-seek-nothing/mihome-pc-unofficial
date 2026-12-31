@@ -84,7 +84,7 @@ class BuiltinPluginTests(unittest.TestCase):
         "/api/scene/icons", "/api/members", "/api/messages/unread",
         "/api/messages/device", "/api/messages", "/api/meta",
         "/api/scenes", "/api/qr", "/api/qr/status", "/api/qr/image",
-        "/api/plugins",
+        "/api/plugins", "/api/update/status",
     }
     POST = {
         "/api/logout", "/api/set", "/api/wol", "/api/wake-tv", "/api/action",
@@ -96,6 +96,8 @@ class BuiltinPluginTests(unittest.TestCase):
         "/api/automation/clone", "/api/scene/update", "/api/scene/create",
         "/api/timer/create", "/api/timer/update", "/api/timer/delete",
         "/api/scene/status", "/api/scene/run", "/api/refresh",
+        "/api/update/check", "/api/update/install", "/api/update/ack",
+        "/api/plugins/manage",
     }
 
     def test_all_old_routes_are_owned(self):
@@ -107,13 +109,13 @@ class BuiltinPluginTests(unittest.TestCase):
         self.assertEqual(actual_post, self.POST)
         self.assertEqual(registry.plugin_ids(),
                          ["core", "account", "devices", "favorites", "homes",
-                          "scenes", "timers", "messages"])
+                          "scenes", "timers", "messages", "update"])
 
     def test_manifest_is_json_ready(self):
         registry = PluginRegistry(builtin_plugins()).start()
         self.addCleanup(registry.shutdown)
         manifest = registry.manifest()
-        self.assertEqual(len(manifest), 8)
+        self.assertEqual(len(manifest), 9)
         json.dumps(manifest, ensure_ascii=False)
         for item in manifest:
             self.assertTrue(item["id"])
@@ -131,10 +133,67 @@ class PluginHttpTests(unittest.TestCase):
             fixture = ServerFixture().start()
             try:
                 payload = fixture.get("/api/plugins")
-                self.assertEqual(payload["count"], 8)
+                self.assertEqual(payload["count"], 9)
                 self.assertEqual([p["id"] for p in payload["plugins"]][0], "core")
+                optional = payload.get("optional_desktop_plugins") or []
+                tray_items = [item for item in optional if item.get("id") == "tray"]
+                self.assertTrue(tray_items)
+                self.assertIn("enabled", tray_items[0])
+                self.assertIn("available", tray_items[0])
+                self.assertIn("reason", tray_items[0])
+                self.assertIn("dependencies", tray_items[0])
+                self.assertIn("platforms", tray_items[0])
+                self.assertIn("platform_note", tray_items[0])
+                self.assertFalse(tray_items[0]["installed"])
+                self.assertFalse(tray_items[0]["enabled"])
+                self.assertFalse(tray_items[0]["active"])
+                tools = payload.get("optional_tool_plugins") or []
+                tool_ids = [item.get("id") for item in tools]
+                self.assertIn("agent_cli", tool_ids)
+                agent_tool = [item for item in tools
+                              if item.get("id") == "agent_cli"][0]
+                self.assertEqual(agent_tool["unsupported_platforms"],
+                                 ["Windows 7"])
+                self.assertIn("Windows 7", agent_tool["platform_note"])
+                self.assertIn("dependencies", agent_tool)
+                self.assertFalse(agent_tool["installed"])
+                self.assertFalse(agent_tool["enabled"])
+                bluetooth_tool = [item for item in tools
+                                  if item.get("id") == "bluetooth"][0]
+                self.assertIn("Windows 10/11", bluetooth_tool["platforms"])
+                self.assertIn("Linux", bluetooth_tool["platforms"])
+                self.assertIn("Windows 7",
+                              bluetooth_tool["unsupported_platforms"])
+                self.assertTrue(bluetooth_tool["dependencies"])
+                page = fixture.get("/", raw=True).decode("utf-8")
+                self.assertIn('data-nav="extensions"', page)
+                self.assertIn('id="extensions-view"', page)
+                self.assertIn('id="plugin-list"', page)
                 bad = fixture.status_of("/api/set", "POST", {})
                 self.assertEqual(bad, 400)
+                # New install/upgrade default: not installed, not enabled.
+                self.assertFalse(agent_tool["installed"])
+                self.assertFalse(agent_tool["enabled"])
+                # Install and enable are separate, hot-managed actions.
+                installed = fixture.post("/api/plugins/manage", {
+                    "id": "agent_cli", "action": "install"})
+                self.assertTrue(installed["plugin"]["installed"])
+                self.assertFalse(installed["plugin"]["enabled"])
+                enabled = fixture.post("/api/plugins/manage", {
+                    "id": "agent_cli", "action": "enable"})
+                self.assertTrue(enabled["plugin"]["enabled"])
+                self.assertTrue(enabled["plugin"]["active"])
+                after = fixture.get("/api/plugins")
+                current = [item for item in after["optional_tool_plugins"]
+                           if item["id"] == "agent_cli"][0]
+                self.assertTrue(current["installed"])
+                self.assertTrue(current["enabled"])
+                disabled = fixture.post("/api/plugins/manage", {
+                    "id": "agent_cli", "action": "disable"})
+                self.assertFalse(disabled["plugin"]["enabled"])
+                uninstalled = fixture.post("/api/plugins/manage", {
+                    "id": "agent_cli", "action": "uninstall"})
+                self.assertFalse(uninstalled["plugin"]["installed"])
             finally:
                 fixture.stop()
                 web_server._data_dir = old_data_dir

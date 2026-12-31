@@ -32,6 +32,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
+from .. import credstore
+
 SAFE_PREFIX = "&&&START&&&"
 ACCOUNT_HOST = "https://account.xiaomi.com"
 SID_MIHOME = "xiaomiio"
@@ -467,6 +469,13 @@ def refresh_service_token(credentials, transport=None, sid=None,
     refreshed.service_token = token
     if payload.get("ssecurity"):
         refreshed.ssecurity = payload["ssecurity"]
+    # The account gateway may rotate the long-lived passToken on a refresh
+    # (Set-Cookie / cookie jar).  Keep the rotated value: dropping it would
+    # silently shorten the "scan once, stay logged in" lifetime.
+    rotated = _cookie_from_jar(transport, "passToken", ACCOUNT_HOST,
+                               target, final.url)
+    if rotated:
+        refreshed.pass_token = rotated
     return refreshed
 
 
@@ -490,18 +499,22 @@ def save_credentials(credentials, path):
     would see "not logged in" and swap the UI back to demo data.  The pid
     suffix keeps two writers (web login + ``cli refresh``) from sharing a tmp
     file.
+
+    On Windows the payload is encrypted with DPAPI for the current user
+    (see :mod:`mihome_pc.credstore`) before it is written; a plaintext file
+    left by an older version is migrated transparently by
+    :func:`load_credentials`.
     """
     directory = os.path.dirname(os.path.abspath(path))
-    if directory and not os.path.isdir(directory):
-        os.makedirs(directory)
+    credstore.ensure_private_dir(directory)
+    stored = credstore.seal(credentials.to_dict())
     tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
         with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(credentials.to_dict(), handle, indent=1)
+            json.dump(stored, handle, indent=1)
             handle.flush()
             os.fsync(handle.fileno())
-        with contextlib.suppress(OSError):
-            os.chmod(tmp, 0o600)
+        credstore.secure_file_mode(tmp)
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -512,5 +525,14 @@ def save_credentials(credentials, path):
 def load_credentials(path):
     if not os.path.exists(path):
         return None
-    with open(path) as handle:
-        return Credentials.from_dict(json.load(handle))
+    with open(path, encoding="utf-8") as handle:
+        stored = json.load(handle)
+    payload = credstore.unseal(stored)
+    credentials = Credentials.from_dict(payload)
+    if credstore.needs_upgrade(stored):
+        # Legacy plaintext from an older version: seal it in place right away
+        # so the next launch never touches plaintext again.  Failure to rewrite
+        # (read-only folder, transient I/O) must not lock the user out.
+        with contextlib.suppress(OSError, ValueError):
+            save_credentials(credentials, path)
+    return credentials

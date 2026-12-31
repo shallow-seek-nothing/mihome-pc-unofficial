@@ -37,6 +37,10 @@ class DevicesPlugin(Plugin):
         # filtered to the selected home exactly as before.
         getter = getattr(provider, "favorite_devices", None)
         payload["favorite_devices"] = getter() if getter else []
+        warning_getter = getattr(provider, "devices_warning", None)
+        warning = warning_getter() if warning_getter else ""
+        if warning:
+            payload["devices_warning"] = warning
         return payload
 
     def quick_actions(self, request):

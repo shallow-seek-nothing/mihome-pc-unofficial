@@ -272,6 +272,11 @@ def setup(level=None, data_dir=None, console=None, max_bytes=MAX_BYTES,
             for handler in list(root.handlers):
                 if not isinstance(handler, logging.handlers.RotatingFileHandler):
                     root.removeHandler(handler)
+            if not root.handlers:
+                # Never leave the logger handler-less: Python's lastResort
+                # handler would print the raw record to stderr, bypassing
+                # redaction (a crash-path secret leak).
+                root.addHandler(logging.NullHandler())
     return path
 
 
@@ -297,6 +302,8 @@ def shutdown():
                     handler.close()
         _state["handler"] = None
         _state["signature"] = None
+        if not root.handlers:
+            root.addHandler(logging.NullHandler())
 
 
 def get(name):

@@ -391,13 +391,28 @@ class CloudClient:
 
         Each record carries ``did``/``model``/``name``/``token``/``localip``
         and — importantly — ``spec_type``, which IS the MIoT spec URN.
-        """
-        body = {"get_split_device": True, "dids": []}
+
+       """
+        # 11.10.703 DeviceApi.java:1299-1313: the response carries
+        # ``list`` + ``has_more`` + ``next_start_did``; the caller feeds
+        # ``next_start_did`` back as ``start_did`` until ``has_more`` is false.
+        # Request body follows the observed main-path field set (reverse 05 §2.8);
+        # empty optional fields (ssid/bssid/dids/start_did) are omitted.
+        body = {
+            "getVirtualModel": True,
+            "getHuamiDevices": 1,
+            "get_split_device": True,
+            "support_smart_home": True,
+            "get_cariot_device": True,
+            "get_third_device": True,
+            "get_phone_device": True,
+            "get_miwear_device": True,
+            "limit": int(limit),
+        }
         if home_id:
             body["home_id"] = home_id
         if start_did:
-            body["start_did"] = start_did
-        body["limit"] = limit
+            body["start_did"] = str(start_did)
         return self.post("/v2/home/device_list_page", body)
 
     def props(self, items, datasource=1):

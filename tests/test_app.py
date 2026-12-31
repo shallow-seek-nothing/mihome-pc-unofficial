@@ -1,5 +1,6 @@
 """Desktop entry: menu model, icon bytes, single-instance lock."""
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -144,6 +145,63 @@ class TestTrayAvailability(unittest.TestCase):
                 tray.Tray("title", "")
         finally:
             sys.platform = original
+
+
+class TestTrayRuntime(unittest.TestCase):
+    class RunningProc:
+        pid = 4321
+
+        def __init__(self):
+            self.returncode = None
+            self.terminated = False
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            if self.returncode is None:
+                raise subprocess.TimeoutExpired("tray", timeout)
+            return self.returncode
+
+        def terminate(self):
+            self.terminated = True
+            self.returncode = -15
+
+        def kill(self):
+            self.returncode = -9
+
+    class ExitedProc(RunningProc):
+        def wait(self, timeout=None):
+            self.returncode = 1
+            return 1
+
+    def test_hot_start_check_and_stop_child(self):
+        proc = self.RunningProc()
+        captured = {}
+
+        def fake_popen(command, **kwargs):
+            captured["command"] = command
+            captured["kwargs"] = kwargs
+            return proc
+
+        runtime = app._TrayRuntime("http://127.0.0.1:9/", "tmp",
+                                   popen=fake_popen)
+        runtime.start(object())
+        self.assertTrue(runtime.is_running("tray"))
+        self.assertIn("mihome_pc.plugins.tray_linux", captured["command"])
+        self.assertIn("--url", captured["command"])
+        self.assertIn("MIHOME_PC_HOME", captured["kwargs"]["env"])
+        runtime.stop("tray")
+        self.assertTrue(proc.terminated)
+        self.assertFalse(runtime.is_running("tray"))
+
+    def test_fast_exit_is_reported_as_start_failure(self):
+        runtime = app._TrayRuntime(
+            "http://127.0.0.1:9/", "tmp",
+            popen=lambda command, **kwargs: self.ExitedProc())
+        with self.assertRaises(RuntimeError):
+            runtime.start(object())
+        self.assertFalse(runtime.is_running("tray"))
 
 
 if __name__ == "__main__":

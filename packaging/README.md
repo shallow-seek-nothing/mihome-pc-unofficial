@@ -9,18 +9,21 @@
 python packaging\build_win.py --clean     # Windows（Win7 SP1+，x64）
 python packaging\build_win32.py --clean   # Windows（Win7 SP1+，x86，使用 .toolchain\py38-x86）
 python packaging\build_deb.py             # Linux（.deb + 便携 tar.gz）
+python packaging\release_notes.py         # 生成 dist/发布说明-<version>.md
 python packaging\verify_deb.py            # 校验 .deb / tarball 结构
 python packaging\verify_distribution.py   # 四个产物的许可证与受限数据硬检查
+python packaging\check_release.py         # 发布前一致性检查（版本/四产物/哈希/发布说明）
 ```
 
 ## 产物
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `dist/mihome-pc-win64/` | ~18 MB | 嵌入式 Python 3.8.10 x64 + 代码 + 资源，双击 `mihome.vbs` 即用 |
+| `dist/mihome-pc-win64/` | ~16 MB | 嵌入式 Python 3.8.10 x64 + 代码 + 资源，双击 `mihome.vbs` 即用 |
 | `dist/mihome-pc-win32/` | ~14 MB | 嵌入式 Python 3.8.10 x86 + 代码 + 资源；Win7 需系统 UCRT |
-| `dist/mihome-pc_0.4.0_all.deb` | ~513 KB | Debian/Ubuntu 系；`Depends: python3 (>= 3.8)` |
-| `dist/mihome-pc-0.4.0-linux.tar.gz` | ~508 KB | 通用；`sh install.sh [--prefix DIR]` |
+| `dist/pc-controller_<version>_all.deb` | ~370 KB | Debian/Ubuntu 系；`Depends: python3 (>= 3.8)` |
+| `dist/pc-controller-<version>-linux.tar.gz` | ~360 KB | 通用；`sh install.sh [--prefix DIR]` |
+| `dist/pc-controller-<version>-portable-win64.zip` / `win32.zip` | ~8 MB / ~7 MB | Windows 绿色版 zip（含安装脚本） |
 
 ## 三个必须守住的细节
 
@@ -45,7 +48,7 @@ python packaging\verify_distribution.py   # 四个产物的许可证与受限数
 - **不编译任何扩展**，所以不受 glibc/musl、ABI 版本影响。
 - 服务集成给了 systemd user unit（`/usr/lib/systemd/user/`）；OpenRC 用户用
   `install.sh` 后自行在 `/etc/local.d/` 添加一行，或用便携 tarball 里的说明。
-- 桌面图标：`/usr/share/applications/mihome-pc.desktop`，`Exec=mihome-pc serve`。
+- 桌面图标：`/usr/share/applications/mihome-pc.desktop`，`Exec=mihome-pc app`。
 
 ## 校验做了什么（`verify_deb.py`）
 

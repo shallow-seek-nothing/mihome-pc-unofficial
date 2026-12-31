@@ -9,9 +9,10 @@ Request handlers receive a :class:`Request` and return either a JSON payload
 or a :class:`JsonResponse` / :class:`RawResponse`.  ``ApiProblem`` carries a
 specific HTTP error that the HTTP layer renders with the usual JSON envelope.
 
-The older ``Provider`` classes stay in ``web.server`` as the data/service
-adapter for these plugins; keeping that boundary is what lets the rc.1 API
-and its 637 tests continue to work unchanged while features become plugins.
+The older ``Provider`` classes live in ``mihome_pc.providers`` as the
+data/service adapter for these plugins and are re-exported from ``web.server``;
+that compatibility boundary lets the rc.1 API and its tests keep working
+unchanged while features become plugins.
 """
 
 import contextlib
@@ -53,36 +54,109 @@ class RawResponse:
         self.status = status
 
 
-class Request:
-    """Data a plugin needs for one local HTTP request.
+class _LoginFlowView:
+    """Only the QR-login operations a plugin needs (no credentials object)."""
 
-    ``handler`` is the HTTP handler object.  It is deliberately exposed for
-    the two legacy seams that are still tied to the HTTP class: QR image
-    bytes and logout (which resets the in-flight login).  Everything else
-    should go through ``provider`` / ``query`` / ``body``.
+    __slots__ = ("_flow",)
+
+    def __init__(self, flow):
+        object.__setattr__(self, "_flow", flow)
+
+    def __getattribute__(self, name):
+        if name in ("qr_png", "start", "status", "__class__", "__repr__",
+                    "__doc__", "__slots__"):
+            return object.__getattribute__(self, name)
+        raise AttributeError(
+            "login flow attribute %r is not available to plugins" % (name,))
+
+    @property
+    def qr_png(self):
+        return object.__getattribute__(self, "_flow").qr_png
+
+    def start(self):
+        return object.__getattribute__(self, "_flow").start()
+
+    def status(self):
+        return object.__getattribute__(self, "_flow").status()
+
+    def __repr__(self):
+        return "<LoginFlowView>"
+
+
+class Request:
+    """Data and host services a plugin needs for one local HTTP request.
+
+    The raw HTTP handler, credentials path, credentials object and provider
+    internals are intentionally NOT exposed.  ``provider`` is a read-only
+    :class:`~mihome_pc.providers.view.ProviderView` (public service methods
+    only); the few legacy seams are explicit host methods such as
+    ``login_flow`` (safe facade), ``logout()``, ``plugin_manifest()``,
+    ``update_manager`` and ``secrets`` (per-plugin secret store).
     """
 
-    __slots__ = ("handler", "method", "path", "query", "body", "route_plugin")
+    __slots__ = ("_handler", "method", "path", "query", "body",
+                 "route_plugin", "_provider_view")
 
-    def __init__(self, handler, method, path, query=None, body=None):
-        self.handler = handler
+    def __init__(self, handler, method, path, query=None, body=None,
+                 route_plugin=""):
+        self._handler = handler
         self.method = method
         self.path = path
         self.query = {} if query is None else query
         self.body = {} if body is None else body
-        self.route_plugin = ""
+        self.route_plugin = route_plugin
+        self._provider_view = None
 
     @property
     def provider(self):
-        return self.handler.provider
+        view = self._provider_view
+        if view is None:
+            from ..providers.view import ProviderView
+            view = ProviderView(self._handler.provider)
+            self._provider_view = view
+        return view
 
     @property
-    def credentials_path(self):
-        return self.handler.credentials_path
+    def provider_name(self):
+        return type(self._handler.provider).__name__
 
     @property
     def login_flow(self):
-        return self.handler.login_flow
+        flow = self._handler.login_flow
+        return None if flow is None else _LoginFlowView(flow)
+
+    @property
+    def update_manager(self):
+        return getattr(self._handler.server, "update_manager", None)
+
+    @property
+    def secrets(self):
+        """Namespace-scoped secret store for the plugin owning this route."""
+        from ..plugin_secrets import PluginSecretStore
+        if not self.route_plugin:
+            raise RuntimeError("plugin route is not identified")
+        return PluginSecretStore(self.route_plugin)
+
+    @property
+    def plugin_manager(self):
+        """Optional-plugin install/enable manager (core metadata routes only)."""
+        if self.route_plugin != "core":
+            raise AttributeError("plugin_manager is only available to core")
+        return getattr(self._handler.server, "plugin_manager", None)
+
+    def credentials_status(self):
+        """Presence/readability of the account credential file (never tokens)."""
+        return self._handler._credentials_status()
+
+    def credential_protection(self):
+        from .. import credstore
+        return credstore.protection_info()
+
+    def logout(self):
+        return self._handler._logout()
+
+    def plugin_manifest(self):
+        return self._handler.server.plugins.manifest()
 
 
 class Plugin:

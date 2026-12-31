@@ -12,6 +12,8 @@ from ``serve`` in three ways that only matter on a desktop:
 import contextlib
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -166,20 +168,66 @@ def run(port=0, open_browser=True, use_tray=None):
     thread.start()
 
     _say("mihome-pc \u5df2\u542f\u52a8: %s" % url)
-    _say("\u6258\u76d8\u56fe\u6807\uff1a\u5de6\u952e\u6253\u5f00\u754c\u9762\uff0c\u53f3\u952e\u9000\u51fa")
+    if sys.platform.startswith("win"):
+        _say("\u6258\u76d8\u56fe\u6807\uff1a\u5de6\u952e\u6253\u5f00\u754c\u9762\uff0c"
+             "\u53f3\u952e\u9000\u51fa")
     if open_browser:
         launcher.open_ui(url)
 
     if use_tray is None:
         use_tray = tray_mod.available()
-    log.info("tray=%s", "yes" if use_tray else "no (headless)")
     if not use_tray:
-        _run_headless(url)
+        stop_event = threading.Event()
+        tray_runtime = None
+        if sys.platform.startswith("linux"):
+            with contextlib.suppress(ValueError, OSError):
+                _install_stop_handlers(stop_event, log)
+            tray_runtime = _TrayRuntime(url, _data_dir(), log)
+            server.plugin_manager.set_runtime(tray_runtime)
+            for pid, message in server.plugin_manager.start_active_desktop():
+                log.warning("optional desktop plugin %s not started: %s",
+                            pid, message)
+            desktop = server.plugin_manager.overview()["desktop"]
+            running = any(item.get("running") for item in desktop)
+            enabled_desktop = [item for item in desktop
+                               if item.get("installed") and item.get("enabled")]
+            if running:
+                log.info("tray=optional plugin=tray")
+            elif enabled_desktop:
+                reasons = "; ".join(
+                    "%s: %s" % (item.get("id"),
+                                item.get("runtime_error")
+                                or item.get("reason") or "未运行")
+                    for item in enabled_desktop)
+                log.info("tray=no (optional plugin enabled but not running: %s)",
+                         reasons)
+            elif any(item.get("installed") for item in desktop):
+                log.info("tray=no (optional plugin installed but disabled)")
+            else:
+                log.info("tray=no (optional plugin not installed/enabled)")
+        else:
+            log.info("tray=no (headless)")
+        _say("没有可用的内置托盘；界面仍在 %s" % url)
+        if tray_runtime is not None:
+            desktop = server.plugin_manager.overview()["desktop"]
+            if any(item.get("running") for item in desktop):
+                _say("可选托盘插件运行中（可在「扩展与更新」停用）")
+            elif any(item.get("installed") and item.get("enabled")
+                     for item in desktop):
+                _say("可选托盘插件已启用但当前无法运行（见日志）")
+            elif any(item.get("installed") for item in desktop):
+                _say("可选托盘插件已安装但未启用；可在「扩展与更新」启用")
+            else:
+                _say("可在「扩展与更新」安装并启用可选托盘插件（支持热启动）")
+        _run_headless(url, stop_event=stop_event)
+        if tray_runtime is not None:
+            tray_runtime.shutdown()
         server.shutdown()
         server.server_close()
         _drop_lock()
-        log.info("stopped (headless)")
+        log.info("stopped (headless/optional desktop plugin)")
         return 0
+    log.info("tray=yes")
 
     from . import VERSION, tray_ps
     try:
@@ -203,10 +251,97 @@ def run(port=0, open_browser=True, use_tray=None):
     return 0
 
 
-def _run_headless(url):
+def _install_stop_handlers(stop_event, log):
+    def handler(signum, _frame):
+        log.info("signal %s -> stop", signum)
+        stop_event.set()
+    for signum in (getattr(signal, "SIGINT", None),
+                   getattr(signal, "SIGTERM", None),
+                   getattr(signal, "SIGHUP", None)):
+        if signum is not None:
+            signal.signal(signum, handler)
+
+
+class _TrayRuntime:
+    """Hot-start/stop the optional Linux tray in a child process.
+
+    GTK/GLib should own its main loop, so running the tray as a child means the
+    web server never blocks and enabling/disabling the plugin needs no restart.
+    """
+
+    def __init__(self, url, data_dir, log=None, popen=None):
+        self._url = url
+        self._data_dir = data_dir
+        self._log = log
+        self._popen = popen
+        self._process = None
+        self._lock = threading.Lock()
+
+    def start(self, plugin):
+        with self._lock:
+            if self._process is not None and self._process.poll() is None:
+                return
+            env = os.environ.copy()
+            env["MIHOME_PC_HOME"] = self._data_dir
+            package_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            parts = [part for part in (env.get("PYTHONPATH") or "").split(os.pathsep)
+                     if part]
+            if package_root not in parts:
+                parts.insert(0, package_root)
+            env["PYTHONPATH"] = os.pathsep.join(parts)
+            cmd = [sys.executable, "-m", "mihome_pc.plugins.tray_linux",
+                   "--url", self._url, "--data-dir", self._data_dir]
+            try:
+                proc = (self._popen or subprocess.Popen)(
+                    cmd, env=env, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, close_fds=(os.name != "nt"))
+            except OSError as exc:
+                raise RuntimeError("无法启动托盘子进程：%s" % exc)
+            try:
+                code = proc.wait(timeout=0.8)
+            except subprocess.TimeoutExpired:
+                self._process = proc
+                if self._log is not None:
+                    self._log.info("optional tray hot-started pid=%s",
+                                   getattr(proc, "pid", "?"))
+                return
+            self._process = proc
+            raise RuntimeError("托盘子进程提前退出（退出码 %s）" % code)
+
+    def stop(self, plugin_id=None):
+        with self._lock:
+            proc = self._process
+            self._process = None
+            if proc is None or proc.poll() is not None:
+                return
+            with contextlib.suppress(Exception):
+                proc.terminate()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(Exception):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=2.0)
+            if self._log is not None:
+                self._log.info("optional tray stopped")
+
+    def is_running(self, plugin_id=None):
+        proc = self._process
+        return bool(proc is not None and proc.poll() is None)
+
+    def shutdown(self):
+        self.stop()
+
+
+def _run_headless(url, stop_event=None):
     """No tray available (Linux, or a locked-down Windows session)."""
     _say("\u6ca1\u6709\u6258\u76d8\u65b9\u6848\uff0c\u754c\u9762\u4ecd\u5728 %s" % url)
     _say("\u5173\u95ed\u7a97\u53e3\u6216 Ctrl+C \u9000\u51fa")
+    if stop_event is not None:
+        while not stop_event.wait(0.5):
+            pass
+        return
     try:
         while True:
             time.sleep(3600)

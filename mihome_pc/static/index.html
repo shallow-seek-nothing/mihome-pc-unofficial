@@ -31,7 +31,10 @@
     <div class="side-brand">
       <img class="logo" src="/static/logo.png" alt="PC 控制端">
       <div class="side-brand-text">
-        <b>PC 控制端</b>
+        <div class="brand-line">
+          <b>PC 控制端</b>
+          <button id="version-chip" class="version-chip" type="button" title="查看版本与更新">v—</button>
+        </div>
         <span id="home-name">—</span>
       </div>
     </div>
@@ -62,6 +65,9 @@
       </button>
       <button class="nav-item" type="button" data-nav="account">
         <span class="nav-dot"></span>账号与同步
+      </button>
+      <button class="nav-item" type="button" data-nav="extensions">
+        <span class="nav-dot"></span>扩展与更新
       </button>
     </nav>
     <div class="side-foot">
@@ -142,6 +148,50 @@
       <div class="rooms" id="message-types" hidden></div>
       <div class="group message-list" id="message-list"></div>
       <p id="message-empty" class="hint" hidden>没有消息</p>
+    </section>
+
+    <!-- 扩展与更新：客户端更新 + 插件管理（预留） -->
+    <section id="extensions-view" hidden>
+      <div class="ext-layout">
+        <div class="ext-card" id="update-card">
+          <div class="ext-card-head">
+            <div>
+              <h2 class="ext-card-title">客户端更新</h2>
+              <p class="hint">检查新版本、查看更新内容，确认后自动下载、校验并重启完成更新。</p>
+            </div>
+            <div class="ext-version-wrap">
+              <span class="meta">当前版本</span>
+              <b id="update-current-version" class="update-version">v—</b>
+            </div>
+          </div>
+          <p id="update-message" class="meta" role="status" aria-live="polite">—</p>
+          <div id="update-available" class="update-available" hidden>
+            <div class="update-new-row">
+              <span class="meta">发现新版本</span>
+              <b id="update-new-version" class="update-version">v—</b>
+            </div>
+            <ul id="update-highlights" class="update-highlights" hidden></ul>
+            <pre id="update-notes" class="update-notes" hidden></pre>
+            <a id="update-release-link" class="update-link" href="#" target="_blank" rel="noopener noreferrer" hidden>查看完整发布说明</a>
+            <p class="hint update-confirm-hint">确认后会下载并校验更新包，安装完成后程序会自动重启；数据与登录态会保留。</p>
+          </div>
+          <div id="update-progress" class="update-progress" hidden><div id="update-progress-bar"></div></div>
+          <div class="ext-actions">
+            <button id="update-confirm" class="ghost" type="button" hidden>确认更新并重启</button>
+            <button id="update-check" class="ghost" type="button">检查更新</button>
+          </div>
+        </div>
+        <div class="ext-card" id="plugins-card">
+          <div class="ext-card-head">
+            <div>
+              <h2 class="ext-card-title">插件管理</h2>
+              <p class="hint">可选插件默认不安装、不启用；先点“安装”，再点“启用”。启用后热启动：CLI/工具插件下一次调用即生效，Linux 桌面托盘由子进程立即启动或停止，无需重启应用。</p>
+            </div>
+          </div>
+          <div id="plugin-list" class="plugin-list"></div>
+          <p id="plugin-list-empty" class="hint" hidden>暂时无法读取插件清单</p>
+        </div>
+      </div>
     </section>
 
     <!-- 设备详情：左控制 / 右状态 -->
@@ -261,6 +311,11 @@
       <button id="home-edit-save" class="ghost small" type="button">创建</button>
     </div>
   </div>
+</div>
+
+<div id="update-banner" class="update-banner" role="status" aria-live="polite" hidden>
+  <span id="update-banner-text"></span>
+  <button id="update-banner-close" class="ghost small" type="button">知道了</button>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

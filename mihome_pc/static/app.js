@@ -28,7 +28,13 @@
     rowUpdaters: {},
     tileUpdaters: {},
     devicesSeq: 0,
-    interacting: false
+    interacting: false,
+    update: null,
+    updateBusy: false,
+    updatePollTimer: null,
+    updateReconnectTimer: null,
+    updateAutoChecked: false,
+    plugins: null
   };
 
   // ---------- 小工具 ----------
@@ -181,6 +187,7 @@
   function loadStatus() {
     return api("/api/status").then(function (payload) {
       state.status = payload;
+      if (payload.version) { setAppVersion(payload.version); }
       var pill = $("status-pill");
       if (payload.demo) {
         pill.textContent = "演示模式";
@@ -322,9 +329,12 @@
         document.documentElement.setAttribute("data-version", meta.version);
       }
       body.innerHTML = "";
+      var protection = status.credential_protection || {};
+      var protectionLabel = protection.label || "\u2014";
       var rows = [
         ["\u767b\u5f55", status.demo ? "\u6f14\u793a\u6a21\u5f0f\uff08\u672a\u767b\u5f55\uff09"
           : "\u5df2\u767b\u5f55" + (meta.user_id ? "\uff08userId " + meta.user_id + "\uff09" : "")],
+        ["\u51ed\u636e\u4fdd\u62a4", protectionLabel],
         ["\u7248\u672c", meta.version || "\u2014"],
         ["\u7f51\u5173", meta.base_url || "\u2014"],
         ["\u6570\u636e\u76ee\u5f55", meta.data_dir || "\u2014"]
@@ -345,6 +355,13 @@
         body.appendChild(el("p", "hint", status.credentials_error));
       }
       addAccountActions(body, status);
+      var updateBtn = el("button", "account-action", "扩展与更新（检查新版本）");
+      updateBtn.type = "button";
+      updateBtn.addEventListener("click", function () {
+        $("account-modal").hidden = true;
+        openExtensions();
+      });
+      body.appendChild(updateBtn);
       if (!res[1]) {
         body.appendChild(el("p", "hint",
           "\u4e91\u7aef\u8d26\u53f7\u4fe1\u606f\u6682\u65f6\u8bfb\u4e0d\u5230\uff08\u7f51\u7edc\u6216 token\uff09\uff0c\u8bbe\u5907\u5217\u8868\u53ef\u80fd\u4e5f\u52a0\u8f7d\u4e0d\u51fa\u6765\u3002"));
@@ -527,6 +544,7 @@
     if ($("scenes-view")) { $("scenes-view").hidden = true; }
     if ($("messages-view")) { $("messages-view").hidden = true; }
     if ($("homes-view")) { $("homes-view").hidden = true; }
+    if ($("extensions-view")) { $("extensions-view").hidden = true; }
     if ($("page-head")) { $("page-head").hidden = false; }
     setActiveNav("common");
     if ($("search-input")) {
@@ -610,6 +628,7 @@
     if ($("scenes-view")) { $("scenes-view").hidden = true; }
     if ($("messages-view")) { $("messages-view").hidden = true; }
     if ($("homes-view")) { $("homes-view").hidden = true; }
+    if ($("extensions-view")) { $("extensions-view").hidden = true; }
     if ($("page-head")) { $("page-head").hidden = false; }
     setActiveNav("home");
     if ($("search-input")) {
@@ -785,6 +804,8 @@
     // 搜索只对设备列表有意义
     var search = $("search-input");
     if (search) { search.hidden = name !== "home" && name !== "common"; }
+    var refresh = $("refresh-btn");
+    if (refresh) { refresh.hidden = name === "extensions"; }
   }
 
   function refreshCounters() {
@@ -821,6 +842,7 @@
     if ($("scenes-view")) { $("scenes-view").hidden = true; }
     if ($("messages-view")) { $("messages-view").hidden = true; }
     if ($("homes-view")) { $("homes-view").hidden = false; }
+    if ($("extensions-view")) { $("extensions-view").hidden = true; }
     if ($("page-head")) { $("page-head").hidden = false; }
     setActiveNav("homes");
     setPage("\u5bb6\u5ead", "\u6b63\u5728\u8bfb\u53d6\u2026");
@@ -1193,6 +1215,7 @@
     $("detail-view").hidden = true;
     if ($("scenes-view")) { $("scenes-view").hidden = true; }
     if ($("homes-view")) { $("homes-view").hidden = true; }
+    if ($("extensions-view")) { $("extensions-view").hidden = true; }
     $("messages-view").hidden = false;
     if ($("page-head")) { $("page-head").hidden = false; }
     stopPolling();
@@ -1470,6 +1493,7 @@
     $("detail-view").hidden = true;
     if ($("messages-view")) { $("messages-view").hidden = true; }
     if ($("homes-view")) { $("homes-view").hidden = true; }
+    if ($("extensions-view")) { $("extensions-view").hidden = true; }
     $("scenes-view").hidden = false;
     if ($("page-head")) { $("page-head").hidden = false; }
     stopPolling();
@@ -2658,6 +2682,7 @@
       if ($("scenes-view")) { $("scenes-view").hidden = true; }
       if ($("messages-view")) { $("messages-view").hidden = true; }
       if ($("homes-view")) { $("homes-view").hidden = true; }
+      if ($("extensions-view")) { $("extensions-view").hidden = true; }
       $("detail-view").hidden = false;
       // 详情条已经有返回/名称/在线态，顶部标题栏再显示一次就是重复
       if ($("page-head")) { $("page-head").hidden = true; }
@@ -4064,6 +4089,457 @@
     }
   }
 
+  // ---------- 版本与更新 ----------
+  function versionLabel(version) {
+    if (!version) { return "v—"; }
+    var text = String(version);
+    return /^v/i.test(text) ? text : "v" + text;
+  }
+
+  function setAppVersion(version) {
+    if (!version) { return; }
+    document.documentElement.setAttribute("data-version", version);
+    var chip = $("version-chip");
+    if (chip) { chip.textContent = versionLabel(version); }
+    var current = $("update-current-version");
+    if (current) { current.textContent = versionLabel(version); }
+  }
+
+  function showUpdateBanner(info) {
+    if (!info) { return; }
+    var from = info.from || "";
+    var to = info.to || (state.update && state.update.current_version) || "";
+    var text = "更新完毕：已更新到 " + versionLabel(to) + "，程序已自动重启。";
+    if (from && to && from !== to) {
+      text = "更新完毕：" + versionLabel(from) + " → " + versionLabel(to) +
+        "，程序已自动重启。";
+    }
+    $("update-banner-text").textContent = text;
+    $("update-banner").hidden = false;
+  }
+
+  function hideUpdateBanner() {
+    $("update-banner").hidden = true;
+  }
+
+  function updateStatusText(info) {
+    var stateName = info.state || "idle";
+    if (!info.supported) {
+      return info.reason || "当前版本不支持客户端内自动更新";
+    }
+    if (stateName === "checking") { return "正在检查更新…"; }
+    if (stateName === "downloading") { return info.message || "正在下载更新包…"; }
+    if (stateName === "verifying") { return info.message || "正在校验更新包…"; }
+    if (stateName === "extracting") { return info.message || "正在解压更新包…"; }
+    if (stateName === "staging") { return info.message || "正在准备新版本…"; }
+    if (stateName === "restarting") {
+      return "更新已就绪，程序正在自动重启，请稍候…";
+    }
+    if (stateName === "error") {
+      return info.message || info.error || "更新失败";
+    }
+    if (info.has_update && info.latest) {
+      return "发现新版本 " + versionLabel(info.latest.version) +
+        "，请查看更新内容后确认是否更新。";
+    }
+    if (info.checked_at) { return info.message || "已是最新版本"; }
+    return "\u70b9\u51fb\u201c\u68c0\u67e5\u66f4\u65b0\u201d\u83b7\u53d6\u6700\u65b0\u7248\u672c\u3002";
+  }
+
+  function renderUpdateAvailable(info) {
+    var box = $("update-available");
+    var latest = (info && info.latest) || null;
+    var busy = !!info && (info.state === "downloading"
+      || info.state === "verifying" || info.state === "extracting"
+      || info.state === "staging" || info.state === "restarting");
+    var show = !!(info && info.supported && info.has_update && latest && !busy);
+    box.hidden = !show;
+    if (!show) { return; }
+    $("update-new-version").textContent = versionLabel(latest.version);
+    var highlightsBox = $("update-highlights");
+    var notesBox = $("update-notes");
+    var list = latest.highlights || [];
+    highlightsBox.innerHTML = "";
+    if (list.length) {
+      list.forEach(function (item) {
+        highlightsBox.appendChild(el("li", "", item));
+      });
+    }
+    highlightsBox.hidden = !list.length;
+    var notes = latest.notes || "";
+    notesBox.textContent = notes;
+    notesBox.hidden = !notes;
+    var link = $("update-release-link");
+    if (latest.url) {
+      link.href = latest.url;
+      link.hidden = false;
+    } else {
+      link.hidden = true;
+    }
+  }
+
+  function renderUpdate() {
+    var info = state.update;
+    var message = $("update-message");
+    var confirm = $("update-confirm");
+    var check = $("update-check");
+    var progress = $("update-progress");
+    var bar = $("update-progress-bar");
+    if (!info) {
+      message.textContent = "正在读取版本信息…";
+      confirm.hidden = true;
+      check.disabled = true;
+      progress.hidden = true;
+      return;
+    }
+    setAppVersion(info.current_version);
+    var stateName = info.state || "idle";
+    var busy = stateName === "downloading" || stateName === "verifying"
+      || stateName === "extracting" || stateName === "staging"
+      || stateName === "restarting";
+    message.textContent = updateStatusText(info);
+    renderUpdateAvailable(info);
+    confirm.hidden = !(info.supported && info.has_update && info.latest && !busy);
+    confirm.disabled = !!state.updateBusy || busy || !info.can_install;
+    check.hidden = busy;
+    check.disabled = !!state.updateBusy || busy || !info.supported;
+    progress.hidden = !busy;
+    bar.style.width = Math.max(0, Math.min(100, Number(info.progress) || 0)) + "%";
+  }
+
+  function applyUpdateInfo(info) {
+    if (!info) { return; }
+    if (info.current_version) { setAppVersion(info.current_version); }
+    var chip = $("version-chip");
+    if (chip) {
+      var hasUpdate = !!(info.has_update && info.latest);
+      chip.classList.toggle("has-update", hasUpdate);
+      chip.title = hasUpdate
+        ? "发现新版本 " + versionLabel(info.latest.version) + "，点击查看更新内容"
+        : "查看版本与更新";
+    }
+    if (info.just_updated) { showUpdateBanner(info.just_updated); }
+    renderUpdate();
+  }
+
+  function loadUpdateStatus() {
+    return api("/api/update/status").then(function (info) {
+      state.update = info;
+      applyUpdateInfo(info);
+      return info;
+    });
+  }
+
+  function autoCheckUpdate() {
+    if (state.updateAutoChecked) { return; }
+    state.updateAutoChecked = true;
+    loadUpdateStatus().then(function (info) {
+      if (!info || !info.supported || info.busy) { return null; }
+      var now = Date.now() / 1000;
+      if (!info.checked_at || (now - info.checked_at) > 6 * 3600) {
+        return postJSON("/api/update/check", { force: false }).then(function (next) {
+          state.update = next;
+          applyUpdateInfo(next);
+          return next;
+        });
+      }
+      return null;
+    }).catch(function () { /* 自动检查失败保持安静 */ });
+  }
+
+  function manageOptionalPlugin(id, action, button) {
+    if (button) { button.disabled = true; }
+    postJSON("/api/plugins/manage", { id: id, action: action }).then(function () {
+      var labels = { install: "已安装", uninstall: "已卸载",
+                     enable: "已启用", disable: "已停用" };
+      toast(labels[action] || "插件状态已更新");
+      loadPluginsPage();
+    }).catch(function (err) {
+      if (button) { button.disabled = false; }
+      showFailure("管理可选插件", err);
+    });
+  }
+
+  function pluginActionButtons(item) {
+    var box = el("div", "plugin-actions");
+    function add(label, action) {
+      var btn = el("button", "ghost", label);
+      btn.type = "button";
+      if (action === "install" && !item.available) {
+        btn.disabled = true;
+        btn.title = item.reason || "当前平台或依赖不可用";
+      }
+      btn.addEventListener("click", function () {
+        manageOptionalPlugin(item.id, action, btn);
+      });
+      box.appendChild(btn);
+    }
+    if (!item.installed) {
+      add("安装", "install");
+    } else {
+      if (item.enabled) { add("停用", "disable"); }
+      else { add("启用", "enable"); }
+      add("卸载", "uninstall");
+    }
+    return box;
+  }
+
+  function pluginStatus(item) {
+    if (!item.installed) { return { cls: "off", text: "未安装" }; }
+    if (!item.enabled) { return { cls: "off", text: "已安装 · 未启用" }; }
+    if (!item.active) { return { cls: "warn", text: "已启用 · 不可用" }; }
+    if (item.kind === "desktop") {
+      return item.running
+        ? { cls: "ok", text: "已启用 · 运行中" }
+        : { cls: "warn", text: "已启用 · 未运行" };
+    }
+    return { cls: "ok", text: "已启用 · 调用时生效" };
+  }
+
+  function renderOptionalPlugins(host, heading, items) {
+    if (!items.length) { return; }
+    host.appendChild(el("h4", "meta-head", heading));
+    items.forEach(function (item) {
+      var row = el("div", "plugin-row");
+      var main = el("div", "plugin-main");
+      var title = el("div", "plugin-name", item.name || item.id || "可选插件");
+      title.appendChild(el("span", "plugin-id", String(item.id || "")));
+      main.appendChild(title);
+      if (item.description) {
+        main.appendChild(el("div", "plugin-desc", item.description));
+      }
+      if (item.platform_note) {
+        main.appendChild(el("div", "plugin-desc", item.platform_note));
+      }
+      if (item.reason && ((item.installed && item.enabled && !item.active) ||
+                          !item.available)) {
+        main.appendChild(el("div", "plugin-desc", item.reason));
+      }
+      if (item.runtime_error) {
+        main.appendChild(el("div", "plugin-desc", "运行错误：" + item.runtime_error));
+      }
+      row.appendChild(main);
+      var side = el("div", "plugin-side");
+      var status = pluginStatus(item);
+      var tag = el("span", "plugin-tag " + status.cls, status.text);
+      side.appendChild(tag);
+      if (item.kind === "tool") {
+        side.appendChild(el("span", "plugin-tag off",
+          "可选 · v" + (item.version || "-") + (item.usage ? " · " + item.usage : "")));
+      } else {
+        side.appendChild(el("span", "plugin-tag off",
+          "可选 · v" + (item.version || "-")));
+      }
+      side.appendChild(pluginActionButtons(item));
+      row.appendChild(side);
+      host.appendChild(row);
+    });
+  }
+
+  function renderPluginsPage(payload) {
+    var host = $("plugin-list");
+    if (!host) { return; }
+    host.innerHTML = "";
+    var empty = $("plugin-list-empty");
+    if (empty) { empty.hidden = true; }
+    var plugins = (payload && payload.plugins) || [];
+    var totalRoutes = plugins.reduce(function (sum, item) {
+      return sum + ((item.routes || []).length);
+    }, 0);
+    host.appendChild(el("h4", "meta-head",
+      "内置能力插件（" + plugins.length + " 个 · " + totalRoutes + " 条接口）"));
+    plugins.forEach(function (item) {
+      var row = el("div", "plugin-row");
+      var main = el("div", "plugin-main");
+      var title = el("div", "plugin-name", item.name || item.id || "未命名插件");
+      title.appendChild(el("span", "plugin-id", String(item.id || "")));
+      main.appendChild(title);
+      if (item.description) {
+        main.appendChild(el("div", "plugin-desc", item.description));
+      }
+      row.appendChild(main);
+      var side = el("div", "plugin-side");
+      var routes = (item.routes || []).length;
+      side.appendChild(el("span", "plugin-tag ok",
+        "内置 · v" + (item.version || "-") + " · " + routes + " 条接口"));
+      if ((item.routes || []).length) {
+        side.title = item.routes.join("\n");
+      }
+      row.appendChild(side);
+      host.appendChild(row);
+    });
+    renderOptionalPlugins(host, "可选桌面插件",
+      (payload && payload.optional_desktop_plugins) || []);
+    renderOptionalPlugins(host, "可选工具插件",
+      (payload && payload.optional_tool_plugins) || []);
+  }
+
+  function loadPluginsPage() {
+    var host = $("plugin-list");
+    if (!host) { return; }
+    host.innerHTML = "";
+    host.appendChild(el("p", "hint", "正在读取插件清单…"));
+    api("/api/plugins").then(function (payload) {
+      state.plugins = payload;
+      renderPluginsPage(payload);
+    }).catch(function () {
+      host.innerHTML = "";
+      if ($("plugin-list-empty")) { $("plugin-list-empty").hidden = false; }
+    });
+  }
+
+  function openExtensions() {
+    stopPolling();
+    state.current = null;
+    window.history.replaceState(null, "", "/");
+    $("home-view").hidden = true;
+    if ($("common-view")) { $("common-view").hidden = true; }
+    $("detail-view").hidden = true;
+    if ($("scenes-view")) { $("scenes-view").hidden = true; }
+    if ($("messages-view")) { $("messages-view").hidden = true; }
+    if ($("homes-view")) { $("homes-view").hidden = true; }
+    $("extensions-view").hidden = false;
+    if ($("page-head")) { $("page-head").hidden = false; }
+    setActiveNav("extensions");
+    setPage("扩展与更新", "管理客户端更新与扩展插件");
+    renderUpdate();
+    loadUpdateStatus().then(function (info) {
+      renderUpdate();
+      if (info && info.supported && !info.checked_at && !info.busy) {
+        checkForUpdate(false);
+      }
+    }).catch(function () {
+      $("update-message").textContent = "无法读取版本信息";
+    });
+    loadPluginsPage();
+  }
+
+  function checkForUpdate(force) {
+    if (state.updateBusy) { return Promise.resolve(state.update); }
+    var info = state.update;
+    if (info && !info.supported) {
+      renderUpdate();
+      return Promise.resolve(info);
+    }
+    $("update-check").disabled = true;
+    $("update-message").textContent = "正在检查更新…";
+    return postJSON("/api/update/check", { force: !!force }).then(function (next) {
+      state.update = next;
+      applyUpdateInfo(next);
+      renderUpdate();
+      if (next.state === "error" && force) {
+        $("update-message").textContent = next.message || "检查更新失败";
+      }
+      return next;
+    }).catch(function (error) {
+      $("update-message").textContent = "检查更新失败：" +
+        ((error && error.message) || error);
+      $("update-check").disabled = false;
+      return state.update;
+    });
+  }
+
+  function stopUpdateTimers() {
+    if (state.updatePollTimer) {
+      window.clearInterval(state.updatePollTimer);
+      state.updatePollTimer = null;
+    }
+    if (state.updateReconnectTimer) {
+      window.clearTimeout(state.updateReconnectTimer);
+      state.updateReconnectTimer = null;
+    }
+  }
+
+  function confirmUpdate() {
+    var info = state.update;
+    if (!info || !info.supported || !info.has_update || !info.latest) { return; }
+    if (state.updateBusy) { return; }
+    var fromVersion = info.current_version || "";
+    state.updateBusy = true;
+    $("update-confirm").disabled = true;
+    $("update-message").textContent = "正在开始更新…";
+    postJSON("/api/update/install", {}).then(function (next) {
+      state.update = next;
+      applyUpdateInfo(next);
+      renderUpdate();
+      watchUpdateProgress(fromVersion);
+    }).catch(function (error) {
+      state.updateBusy = false;
+      $("update-confirm").disabled = false;
+      $("update-message").textContent = "更新失败：" +
+        ((error && error.message) || error);
+    });
+  }
+
+  function watchUpdateProgress(fromVersion) {
+    stopUpdateTimers();
+    state.updatePollTimer = window.setInterval(function () {
+      api("/api/update/status").then(function (next) {
+        state.update = next;
+        applyUpdateInfo(next);
+        if (next.state === "error") {
+          state.updateBusy = false;
+          stopUpdateTimers();
+          renderUpdate();
+          $("update-message").textContent = next.message || next.error || "更新失败";
+          return;
+        }
+        if (next.state === "restarting") {
+          stopUpdateTimers();
+          waitForRestart(fromVersion);
+        }
+      }).catch(function () {
+        stopUpdateTimers();
+        waitForRestart(fromVersion);
+      });
+    }, 600);
+  }
+
+  function waitForRestart(fromVersion) {
+    stopUpdateTimers();
+    var startedAt = Date.now();
+    $("update-message").textContent = "程序正在重启，正在等待新版本启动…";
+    function attempt() {
+      if (Date.now() - startedAt > 180000) {
+        state.updateBusy = false;
+        renderUpdate();
+        $("update-message").textContent =
+          "等待程序重启超时，请手动重新启动 PC 控制端。";
+        return;
+      }
+      api("/api/update/status").then(function (next) {
+        state.update = next;
+        var changed = next.just_updated
+          || (next.current_version && fromVersion
+              && next.current_version !== fromVersion);
+        if (changed) {
+          state.updateBusy = false;
+          applyUpdateInfo(next);
+          if (!next.just_updated && next.current_version) {
+            showUpdateBanner({ from: fromVersion, to: next.current_version });
+          }
+          toast("更新完毕，程序已自动重启");
+          renderUpdate();
+          var keepExtensions = !$("extensions-view").hidden;
+          boot().then(function () {
+            if (keepExtensions) { openExtensions(); }
+          });
+          return;
+        }
+        if (next.state === "error") {
+          state.updateBusy = false;
+          applyUpdateInfo(next);
+          renderUpdate();
+          return;
+        }
+        state.updateReconnectTimer = window.setTimeout(attempt, 800);
+      }).catch(function () {
+        state.updateReconnectTimer = window.setTimeout(attempt, 800);
+      });
+    }
+    attempt();
+  }
+
   // ---------- 启动 ----------
   function boot() {
     stopPolling();
@@ -4120,6 +4596,12 @@
     // 深链接：/?view=account 直接打开「账号与同步」
     if (/[?&]view=account/.test(window.location.search)) {
       window.setTimeout(openAccount, 200);
+      return;
+    }
+
+    // 深链接：/?view=extensions（兼容旧 ?view=update）打开「扩展与更新」
+    if (/[?&]view=(?:extensions|update)/.test(window.location.search)) {
+      window.setTimeout(openExtensions, 200);
       return;
     }
 
@@ -4191,6 +4673,7 @@
         else if (which === "messages") { openMessages(); }
         else if (which === "status") { openStatus(); }
         else if (which === "account") { openAccount(); }
+        else if (which === "extensions") { openExtensions(); }
       });
     });
 
@@ -4253,6 +4736,18 @@
     $("login-retry").addEventListener("click", function () { verifyLogin(0); });
     $("login-modal").addEventListener("click", function (event) {
       if (event.target === $("login-modal")) { closeLogin(); }
+    });
+    $("version-chip") && $("version-chip").addEventListener("click", openExtensions);
+    $("update-check") && $("update-check").addEventListener("click", function () {
+      checkForUpdate(true);
+    });
+    $("update-confirm") && $("update-confirm").addEventListener("click", confirmUpdate);
+    $("update-banner-close") && $("update-banner-close").addEventListener("click", function () {
+      hideUpdateBanner();
+      postJSON("/api/update/ack", {}).then(function (next) {
+        state.update = next;
+        applyUpdateInfo(next);
+      }).catch(function () { /* 忽略 */ });
     });
     // 光标进入控件区（展开下拉、拖滑块、输入数字）时暂停轮询，
     // 离开后再恢复，避免「选到一半自己收起来」。
@@ -4349,5 +4844,6 @@
     } catch (e) { /* 隐私模式 */ }
     bind();
     boot();
+    autoCheckUpdate();
   });
 })();

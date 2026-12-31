@@ -155,9 +155,15 @@ BINDIR="$PREFIX/bin"
 SHAREDIR="$PREFIX/share"
 APPDIR="$SHAREDIR/applications"
 
-if [ "$(id -u)" -ne 0 ] && [ ! -w "$PREFIX" ]; then
-    echo "need root (or a writable prefix) to install into $PREFIX" >&2
-    exit 1
+if [ "$(id -u)" -ne 0 ]; then
+    check="$PREFIX"
+    while [ ! -e "$check" ] && [ "$check" != "/" ]; do
+        check=$(dirname "$check")
+    done
+    if [ ! -w "$check" ]; then
+        echo "need root (or a writable prefix) to install into $PREFIX" >&2
+        exit 1
+    fi
 fi
 
 echo "installing to $LIBDIR"
@@ -367,6 +373,7 @@ Priority: optional
 Architecture: {ARCH}
 Depends: python3 (>= 3.8)
 Recommends: chromium | firefox | xdg-utils
+Suggests: python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1
 Installed-Size: {installed_size}
 Maintainer: {MAINTAINER}
 Homepage: {HOMEPAGE}

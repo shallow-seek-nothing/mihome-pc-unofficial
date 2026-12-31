@@ -1,6 +1,7 @@
 """Adversarial regression tests for log/crash/report secret redaction."""
 import contextlib
 import io
+import logging
 import os
 import sys
 import tempfile
@@ -114,6 +115,19 @@ class TestCrashAndReportRedaction(unittest.TestCase):
             blob = b"".join(archive.read(name) for name in archive.namelist())
         for secret in (PT, TICKET, ST, SHORT):
             self.assertNotIn(secret.encode("utf-8"), blob)
+
+    def test_logging_without_handlers_never_falls_back_to_raw_lastresort(self):
+        logs.setup(data_dir=self.tmp.name, console=False)
+        logs.shutdown()
+        root = logging.getLogger(logs.ROOT_NAME)
+        self.assertTrue(any(isinstance(h, logging.NullHandler)
+                            for h in root.handlers))
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            logs.get("crash").error("uncaught %s",
+                                    {"passToken": PT, "ticket": TICKET})
+        self.assertNotIn(PT, stderr.getvalue())
+        self.assertNotIn(TICKET, stderr.getvalue())
 
 
 class TestWindowsBootRedaction(unittest.TestCase):

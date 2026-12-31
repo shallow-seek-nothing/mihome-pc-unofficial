@@ -27,3 +27,11 @@ ignore = [
 "tools/*" = ["E501", "E402"]
 # Packaging scripts also bootstrap sys.path before their local imports.
 "packaging/*" = ["E402"]
+# web/server.py is the compatibility facade for Provider classes and helpers
+# moved to mihome_pc/providers; the re-exports are intentional and tests patch
+# several of them through this module.
+"mihome_pc/web/server.py" = ["F401", "E402"]
+# update.py embeds verbatim PowerShell and POSIX helper scripts.  A few script
+# lines are intentionally longer than 100 columns; wrapping them would alter
+# the generated scripts.
+"mihome_pc/update.py" = ["E501"]
