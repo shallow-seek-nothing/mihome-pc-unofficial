@@ -17,7 +17,7 @@
 Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标准库 Python + 手写网页 UI**，
 不需要装任何第三方 Python 包，也不依赖 Electron。项目聚焦官方客户端未覆盖的 PC 使用场景。
 
-> 当前版本 **0.8.0-rc.3**（待发布候选）。变更明细见 [CHANGELOG.md](CHANGELOG.md)，
+> 当前版本 **0.8.0-rc.3**（已发布候选）。变更明细见 [CHANGELOG.md](CHANGELOG.md)，
 > 插件化内核见 [docs/06-插件化内核.md](docs/06-插件化内核.md)，功能对照见
 > [docs/04-功能对照.md](docs/04-功能对照.md)，逆向笔记在 [docs/reverse/](docs/reverse/)。
 
@@ -66,27 +66,24 @@ Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标�
 
 ## 下载与安装
 
-**最新版从这里下载** —— [Releases · v0.8.0-rc.2](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.2)
-
-> 本源码树当前版本为 **0.8.0-rc.3**（待发布）；下方下载链接与文件表仍是已发布的
-> **0.8.0-rc.2** 产物。rc.3 发布后，链接和文件名同步替换即可。
+**最新版从这里下载** —— [Releases · v0.8.0-rc.3](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.3)
 
 四件产物与 SHA-256 同步归档在发布页；本机验收副本保留在
-`E:\MiHome-PC\20-产物\版本\0.8.0-rc.2\`。上一公开候选仍可从
-[Releases · v0.8.0-rc.1](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.1) 获取。
+`E:\MiHome-PC\20-产物\版本\0.8.0-rc.3\`。上一公开候选仍可从
+[Releases · v0.8.0-rc.2](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.2) 获取。
 
 | 平台 | 文件 | 怎么用 |
 |---|---|---|
-| **Windows 64 位** | `pc-controller-0.8.0-rc.2-portable-win64.zip` | 解压后双击 `mihome.vbs`；目录里有 `使用须知.txt`，不需要装 Python |
-| **Windows 32 位** | `pc-controller-0.8.0-rc.2-portable-win32.zip` | 同样解压即用；Win7 前置条件见下方实测说明 |
+| **Windows 64 位** | `pc-controller-0.8.0-rc.3-portable-win64.zip` | 解压后双击 `mihome.vbs`；目录里有 `使用须知.txt`，不需要装 Python |
+| **Windows 32 位** | `pc-controller-0.8.0-rc.3-portable-win32.zip` | 同样解压即用；Win7 前置条件见下方实测说明 |
 | Windows（安装版） | 解压 zip 后运行 `install.ps1` | 装到 `%LOCALAPPDATA%\Programs\MiHomePC`，桌面自动放快捷方式；`-Quiet` 静默 |
-| **Debian / Ubuntu（deb）** | `pc-controller_0.8.0-rc.2_all.deb` | `sudo apt install ./pc-controller_0.8.0-rc.2_all.deb`，菜单里出现「PC 控制端 / PC Controller」 |
-| **其他 Linux（tarball）** | `pc-controller-0.8.0-rc.2-linux.tar.gz` | `tar xzf …` 后 `sh install.sh`（或 `--prefix ~/.local`），带 `.desktop` 与多尺寸图标 |
+| **Debian / Ubuntu（deb）** | `pc-controller_0.8.0-rc.3_all.deb` | `sudo apt install ./pc-controller_0.8.0-rc.3_all.deb`，菜单里出现「PC 控制端 / PC Controller」 |
+| **其他 Linux（tarball）** | `pc-controller-0.8.0-rc.3-linux.tar.gz` | `tar xzf …` 后 `sh install.sh`（或 `--prefix ~/.local`），带 `.desktop` 与多尺寸图标 |
 
 > **32 位支持**：当前版本继续支持 32 位 Windows，并提供独立 win32 便携包；后续更新会尽量延续
 > 32 位构建与基础兼容性验证。若运行环境或关键依赖变化影响支持范围，将在发布说明中明确注明。
 >
-> 绿色版内置 Python 3.8，在满足系统前置条件时**解压即用**；当前是 **0.8.0-rc.2 候选版本**，标记为预发布。
+> 绿色版内置 Python 3.8，在满足系统前置条件时**解压即用**；当前是 **0.8.0-rc.3 候选版本**，标记为预发布。
 >
 > **Win7 SP1 实测（0.7.36）**：x64／x86 均已在虚拟机中跑通 Demo。裸 Win7 SP1 需先安装
 > UCRT（KB2999226），并按系统安装要求重启；IE8 不支持，已验证 Firefox 115 ESR。

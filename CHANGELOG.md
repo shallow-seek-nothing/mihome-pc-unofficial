@@ -247,6 +247,20 @@
 * 测试：新增 `tests/test_plugin_manager.py`、`tests/test_ble_linux.py`；更新插件 API、托盘、
   Agent CLI/MCP/Bluetooth、app 运行时测试；全量见交付说明。
 
+### 16. 最终验收与发布（2027-01-01）
+
+* 推送前深度终检将 `ruff` 清理到 0，并修复 Provider 拆分遗漏的 `Provider` / `socket` 导入：
+  真实账号的 `GET /api/meta`、`GET /api/presence`、`POST /api/wol` 不再 `NameError`；
+  新增 3 项回归测试，全量 780 项通过（5 跳过）。
+* README 界面截图全部按 rc.3 重拍并新增「扩展与更新」页；文档相对链接、旧计数与示例中的真实 MAC
+  清理完毕。
+* L490（Kubuntu 26.04）复验最终重建包 **F1/F2/F3 全部通过**：真实账号只读 `/api/meta` 与
+  `/api/presence` 返回 200、蓝牙 BlueZ `status/scan/known` 正常、可选插件默认未安装与
+  Linux 托盘热启停正常；旧轮 P0-0～P0-9 通过结论保留。
+* 2027-01-01 用户批准后：`main` 提交 `e40ef8b` 与 tag `v0.8.0-rc.3` 已推送；四件产物与发布说明
+  已创建 GitHub 预发布 Release：
+  <https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.3>。
+
 ## 0.8.0-rc.2 — 2026-12-17
 
 地基级重构：**不删除任何原已实现能力；验收前仅留本地，验收通过后按用户批准推送 main 与 tag `v0.8.0-rc.2`**。  
